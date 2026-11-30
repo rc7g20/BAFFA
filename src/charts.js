@@ -14,7 +14,7 @@ const Charts = (() => {
     colors: {}, binWidth: "", binStart: "", xMin: "", xMax: "", yMin: "", yMax: "", stacked: false, labelAngle: "auto",
     background: "#ffffff",
     colorBy: "", patterns: {}, patternSize: 8, patternWidth: 1.2, patternBg: "#ffffff", shapes: {},
-    groupGap: 0.6, showGroups: true,
+    groupGap: 0.6, showGroups: true, showNotes: true,
   };
   const PATTERNS = [["", "實心（無圖樣）"], ["diag", "斜線 ／"], ["diag2", "斜線 ＼"], ["cross", "交叉斜線 ╳"], ["horiz", "橫線 ═"],
     ["vert", "直線 ║"], ["grid", "方格 ╬"], ["dots", "點點 ⠿"], ["dense", "密點"], ["empty", "空白（只有外框）"]];
@@ -202,8 +202,20 @@ const Charts = (() => {
     const groupH = grp ? fs * 1.7 : 0;
     if (grp && type === "bar") bottomLab += groupH;
     if (grp && type === "hbar") { left += groupH; plotW -= groupH; }
+    // 圖下說明（spec.notes，例如 B 的換算方式）：依圖寬自動換行
+    const nfs = fs * 0.8, noteLines = [];
+    const notes = spec.notes && spec.notes.length ? (String(st.notesText || "").trim() ? String(st.notesText).split(/\r?\n/) : spec.notes) : [];
+    if (st.showNotes !== false) for (const note of notes) {
+      let line = "";
+      for (const ch of [...String(note)]) {
+        if (line && textW(line + ch, nfs) > W - 24) { noteLines.push(line); line = ""; }
+        line += ch;
+      }
+      if (line) noteLines.push(line);
+    }
+    const noteH = noteLines.length ? noteLines.length * nfs * 1.35 + 6 : 0;
     const top = titleH + (st.legend === "top" ? legH : 0) + 6;
-    const bottom = bottomLab + (st.xLabel ? fs * 1.5 : 0) + (st.legend === "bottom" ? legH : 0) + 6;
+    const bottom = bottomLab + (st.xLabel ? fs * 1.5 : 0) + (st.legend === "bottom" ? legH : 0) + 6 + noteH;
     const plotH = H - top - bottom;
 
     const yScale = (v) => top + plotH - ((v - yLo) / (yHi - yLo)) * plotH;
@@ -363,7 +375,7 @@ const Charts = (() => {
         const x = W - legW + 10;
         legendItems.forEach((l, i) => out.push(`<g transform="translate(${x},${top + 8 + i * (fs + 8) + fs})">${item(l)}<text x="${type === "line" ? sq * 1.4 + 6 : sq * 1.3 + 6}" y="0" font-size="${fs * 0.92}">${esc(l.name)}</text></g>`));
       } else {
-        const y = st.legend === "top" ? titleH + fs : H - 8;
+        const y = st.legend === "top" ? titleH + fs : H - 8 - noteH;
         let total = legendItems.reduce((a, l) => a + textW(l.name, fs * 0.92) + sq + 22, 0);
         let x = Math.max(8, (W - total) / 2);
         for (const l of legendItems) {
@@ -372,6 +384,7 @@ const Charts = (() => {
         }
       }
     }
+    noteLines.forEach((l, i) => out.push(`<text x="12" y="${H - noteH + 4 + (i + 0.85) * nfs * 1.35}" font-size="${nfs}" fill="#444">${esc(l)}</text>`));
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family='${FONT}' fill="#24211d"><defs>${defs.join("")}</defs>${out.join("")}</svg>`;
   }
 

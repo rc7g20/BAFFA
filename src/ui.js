@@ -2,7 +2,7 @@
 // 介面
 // ============================================================================
 "use strict";
-const APP_VERSION = "1.1.0（2026-10-30）";
+const APP_VERSION = "1.2.0（2026-11-30）";
 const $ = (id) => document.getElementById(id);
 const escH = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function h(tag, attrs = {}, ...kids) {
@@ -213,8 +213,11 @@ function fieldDialog(header, rows, map) {
       const smp = h("span", { class: "muted small" }, sample(cur[f.k]));
       const sel = h("select", { onchange: (e) => { cur[f.k] = e.target.value; smp.textContent = sample(cur[f.k]); } },
         [h("option", { value: "" }, "（沒有）"), ...header.map((c) => h("option", { value: c, selected: cur[f.k] === c }, c))]);
-      return h("tr", {}, h("td", {}, h("b", {}, f.k), f.req ? h("span", { style: { color: "var(--bad)" } }, " *") : ""), h("td", {}, sel), h("td", { class: "wrap" }, smp));
+      return h("tr", {}, h("td", {}, h("b", {}, f.k), f.req ? h("span", { style: { color: "var(--bad)" } }, " *") : "", f.desc ? h("div", { class: "muted small" }, f.desc) : null), h("td", {}, sel), h("td", { class: "wrap" }, smp));
     });
+    const sec = (label) => h("tr", {}, h("td", { colspan: 3, class: "small", style: { paddingTop: "8px" } }, h("b", {}, label)));
+    const iTooth = Core.FIELDS.findIndex((f) => f.k === "上下顎");
+    if (iTooth > 0) trs.splice(iTooth, 0, sec("牙齒（一顆牙一列的清單；沒有這些欄位時，從齒位／stage／備註判讀）"));
     body.innerHTML = "";
     body.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "標準欄位"), h("th", {}, "清單中的欄位"), h("th", {}, "內容範例"))), h("tbody", {}, trs)));
     $("fieldMsg").textContent = "";
@@ -602,6 +605,9 @@ function chartCard(key, specFn, opts = {}) {
         field("標籤角度", sel("labelAngle", [["auto", "自動"], ["0", "水平"], ["45", "45°"], ["90", "90°"]]), t === "bar" || t === "line"),
         field("圖例", sel("legend", [["right", "右側"], ["top", "上方"], ["bottom", "下方"], ["none", "不顯示"]])),
         h("div", {}, chk("showValues", "顯示數值"), " ", chk("showGrid", "格線")),
+        spec && spec.notes && spec.notes.length ? h("div", {}, chk("showNotes", "圖下說明"),
+          h("textarea", { rows: 3, style: { width: "100%", fontSize: "12px" }, placeholder: spec.notes.join("\n"), title: "留空＝自動產生的說明；可改寫（例如英文），一行一段",
+            oninput: (e) => { st.notesText = e.target.value; markDirty(); draw(); } }, st.notesText || "")) : null,
         field("背景", h("span", { class: "row", style: { flexWrap: "nowrap" } },
           h("input", { type: "color", value: st.background || "#ffffff", oninput: (e) => { st.background = e.target.value; markDirty(); draw(); } }),
           h("button", { class: "mini", onclick: () => { st.background = "#ffffff"; markDirty(); buildPanel(); draw(); } }, "白色")))),
@@ -1000,13 +1006,22 @@ RENDER.age = async (body) => {
   const res = Core.age(S.view, S.cfg, sp, longs);
   const wm = (S.settings.wearMap ||= {});
   const scoreOf = (raw) => (raw in wm ? wm[raw] : Core.defaultWearScore(raw).expr);
+  // 記錄者自己的年齡分級（欄位對照中的「年齡分級」）：有資料時才出現「自訂」選項
+  const hasOwn = res.table.some((r) => r.年齡分級);
+  if (u.sys === "自訂" && !hasOwn) u.sys = "Simplified-B";
+  const isOwn = u.sys === "自訂";
+  const lemSys = isOwn ? (Core.SYSTEMS.includes(u.lemCmp) ? u.lemCmp : "Simplified-B") : u.sys;   // 對照表用的 Lemoine 系統
+  const sysName = isOwn ? "自訂年齡分級" : u.sys;
   top.append(h("span", { class: "ctl" }, "上下顎 ", h("select", { onchange: (e) => { u.jaw = e.target.value; markDirty(); renderTab(); } }, ["全部", "下顎", "上顎", "不明"].map((v) => h("option", { selected: u.jaw === v }, v)))),
-    h("span", { class: "ctl" }, "年齡組系統 "), segs(Core.SYSTEMS.map((x) => [x, x]), u.sys, (v) => { u.sys = v; markDirty(); renderTab(); }));
+    h("span", { class: "ctl" }, "年齡組系統 "), segs([...Core.SYSTEMS.map((x) => [x, x]), ...(hasOwn ? [["自訂", "自訂（年齡分級欄）"]] : [])], u.sys, (v) => { if (v !== "自訂") u.lemCmp = v; u.sys = v; markDirty(); renderTab(); }));
   const rows = res.table.filter((r) => u.jaw === "全部" || (r.上下顎 || "不明") === u.jaw);
   // --- Lemoine 判定
   for (const r of rows) for (const sys of Core.SYSTEMS) { const a = Core.lemoineAssign(r, sys, scoreOf); r["_" + sys] = a; r[sys] = a.cls || ""; }
+  for (const r of rows) { r.自訂 = r.年齡分級 || ""; r._自訂 = { cls: r.自訂 || null, note: r.自訂 ? "" : /年齡分級不一致/.test(r.檢查) ? "年齡分級不一致" : "沒有年齡分級" }; }
+  const OWN = Core.ownSystem(rows.map((r) => r.自訂), u.ownOrder || "");
+  const sysArg = isOwn ? OWN : u.sys;
   const assigned = rows.map((r) => r[u.sys]).filter(Boolean);
-  const summ = Core.lemoineSummary(assigned, u.sys);
+  const summ = Core.lemoineSummary(assigned, sysArg);
   const unres = rows.length - assigned.length;
 
   // --- 磨耗寫法對照
@@ -1024,11 +1039,32 @@ RENDER.age = async (body) => {
     "分數（Lemoine et al. 2014 Table 1）：0 未萌出、1–3 齒囊中、4 萌出穿過骨、5 萌出一半、6 完全萌出無磨耗、7–19 = Grant a–n（無 i）。可填範圍（如 1-3）或多值（如 9,11）。橘色＝自動判讀但需確認；黃色＝已修改。");
 
   // --- 年齡組統計
-  const L = Core.LEMOINE[u.sys];
-  const stbl = makeTable([{ k: "年齡組" }, { k: "年齡估計" }, { k: "件數", f: "int" }, { k: "死亡率", label: "死亡率（%）", f: "pct" }, { k: "存活率", label: "存活率（%）", f: "pct" }],
-    summ.rows, { total: { 年齡組: "合計", 件數: summ.n, 死亡率: 1 }, name: `${S.site}_年齡組_${u.sys}_${sp}`, title: `${u.sys} 年齡組（判定 ${summ.n} 件；無法判定 ${unres} 件）` });
-  const snote = h("div", { class: "muted", style: { marginTop: "6px" } },
-    "判定方式（Lemoine et al. 2014 §3.2）：每顆牙依分數對照 Table 3 找出可能的年齡組，同一列（同一流水號、同上下顎）各齒可能組別的眾數若唯一，即為該列的年齡組；否則不列入該系統。存活率＝100% 減去累計死亡率。上顎與下顎依各自的範圍判定；上下顎不明者兩者皆可。");
+  const L = isOwn ? OWN : Core.LEMOINE[u.sys];
+  const stbl = makeTable([{ k: "年齡組" }, ...(isOwn ? [] : [{ k: "年齡估計" }]), { k: "件數", f: "int" }, { k: "死亡率", label: "死亡率（%）", f: "pct" }, { k: "存活率", label: "存活率（%）", f: "pct" }],
+    summ.rows, { total: { 年齡組: "合計", 件數: summ.n, 死亡率: 1 }, name: `${S.site}_年齡組_${sysName}_${sp}`, title: `${sysName}（判定 ${summ.n} 件；${isOwn ? "沒有年齡分級" : "無法判定"} ${unres} 件）` });
+  const snote = isOwn
+    ? h("div", { class: "muted", style: { marginTop: "6px" } },
+      h("div", {}, "使用清單中的「年齡分級」欄（記錄者自己的分級），不經 Lemoine 判定。同一列（同一流水號、同上下顎）的年齡分級不一致時不列入。存活率＝100% 減去累計死亡率，所以分級順序必須由年輕到年老："),
+      h("div", { class: "row", style: { marginTop: "4px" } }, "順序 ", h("input", { type: "text", value: OWN.order.join(", "), style: { width: "260px" }, placeholder: "例：A, B, C, D, E, F", onchange: (e) => { u.ownOrder = e.target.value; markDirty(); renderTab(); } }),
+        h("button", { class: "mini", onclick: () => { delete u.ownOrder; markDirty(); renderTab(); } }, "依字母／數字排序")))
+    : h("div", { class: "muted", style: { marginTop: "6px" } },
+      "判定方式（Lemoine et al. 2014 §3.2）：每顆牙依分數對照 Table 3 找出可能的年齡組，同一列（同一流水號、同上下顎）各齒可能組別的眾數若唯一，即為該列的年齡組；否則不列入該系統。存活率＝100% 減去累計死亡率。上顎與下顎依各自的範圍判定；上下顎不明者兩者皆可。",
+      hasOwn ? "清單另有「年齡分級」欄，可在上方選「自訂」改用記錄者自己的分級。" : "");
+  // --- 自訂年齡分級 × Lemoine 年齡組 對照（幫助判讀原始分級相當於哪個年齡）
+  let xtab = null;
+  if (hasOwn) {
+    const LL = Core.LEMOINE[lemSys];
+    const xr = OWN.order.map((c) => { const o = { 年齡分級: c }; LL.order.forEach((k) => (o[k] = 0)); o.無法判定 = 0; o.合計 = 0; return o; });
+    for (const r of rows) {
+      const o = xr.find((x) => x.年齡分級 === r.自訂); if (!o) continue;
+      if (r[lemSys]) o[r[lemSys]] += 1; else o.無法判定 += 1; o.合計 += 1;
+    }
+    xtab = h("details", { open: u.xtabOpen ? true : null, ontoggle: (e) => { u.xtabOpen = e.target.open; } },
+      h("summary", {}, `年齡分級 × ${lemSys} 對照（列＝記錄者的年齡分級）`),
+      h("div", { class: "row small", style: { margin: "6px 0" } }, "對照系統 ", segs(Core.SYSTEMS.map((x) => [x, x]), lemSys, (v) => { u.lemCmp = v; if (!isOwn) u.sys = v; markDirty(); renderTab(); })),
+      makeTable([{ k: "年齡分級" }, ...LL.order.map((k) => ({ k, label: u.ageLabels ? `${k} (${LL.ages[k]})` : k, f: "int" })), { k: "無法判定", f: "int" }, { k: "合計", f: "int" }], xr,
+        { name: `${S.site}_年齡分級對照_${lemSys}_${sp}`, maxHeight: "300px" }));
+  }
 
   // --- 存活曲線
   // 分組比較（例如各文化層各畫一條曲線）
@@ -1042,7 +1078,7 @@ RENDER.age = async (body) => {
   if (gcol) {
     const asg = rows.filter((r) => r[u.sys]);
     const gm = Core.groupBy(asg.filter((r) => tgtOf(rawOf(r)) && !cmpHide.has(tgtOf(rawOf(r)))), (r) => tgtOf(rawOf(r)));
-    groupsCmp = [...gm].sort((a, b) => b[1].length - a[1].length).map(([g, rs]) => ({ g, summ: Core.lemoineSummary(rs.map((r) => r[u.sys]), u.sys) }))
+    groupsCmp = [...gm].sort((a, b) => b[1].length - a[1].length).map(([g, rs]) => ({ g, summ: Core.lemoineSummary(rs.map((r) => r[u.sys]), sysArg) }))
       .filter((x) => x.summ.n >= (Number(u.minN) || 1));
     // --- 分組編輯：原始值 → 歸入組；組別顯示與否
     const rawCnt = new Map(); for (const r of asg) rawCnt.set(rawOf(r), (rawCnt.get(rawOf(r)) || 0) + 1);
@@ -1067,27 +1103,30 @@ RENDER.age = async (body) => {
         h("button", { class: "mini", onclick: () => { if (!confirm(`清除「${gcol}」的所有合併與顯示設定？`)) return; u.cmpMap[gcol] = {}; u.cmpHide[gcol] = []; markDirty(); renderTab(); } }, "重設")),
       h("div", { class: "split" }, h("div", {}, rawTbl, dl), h("div", {}, h("b", { class: "small" }, "顯示的組（勾選）"), grpList)));
   }
-  const cmpCols = S.header.filter((c) => !/^(流水號|原代號|備註|數量|GL|WA|WP|WM|stage|齒位|[1-8])(\.\d+)?$/.test(c));
+  const fm = S.fieldMap || {};
+  const toothCols = new Set(["齒位", "萌發階段", "GL", "WA", "WM", "WP", "B"].map((k) => fm[k]).filter(Boolean));
+  const cmpCols = S.header.filter((c) => !/^(流水號|原代號|備註|數量|GL|WA|WP|WM|B|stage|齒位|[1-8])(\.\d+)?$/.test(c) && !toothCols.has(c));
   const chartOpts = h("div", { class: "row small" },
     "分組比較 ", h("select", { onchange: (e) => { u.compare = e.target.value; markDirty(); renderTab(); } }, [h("option", { value: "" }, "（不分組）"), ...cmpCols.map((c) => h("option", { selected: gcol === c }, c))]),
     gcol ? h("span", {}, "　每組至少 ", h("input", { type: "number", min: 1, value: u.minN || 1, style: { width: "56px" }, onchange: (e) => { u.minN = e.target.value; markDirty(); renderTab(); } }), " 件") : null,
     h("label", {}, h("input", { type: "checkbox", checked: !!u.ageLabels, onchange: (e) => { u.ageLabels = e.target.checked; markDirty(); renderTab(); } }), " 類別標籤加上年齡"),
     h("span", { class: "muted" }, "折線圖＝存活曲線（由出生 100% 降到 0%）；長條圖＝各年齡組死亡率。"));
-  const lab = (c) => (u.ageLabels ? `${c} (${L.ages[c]})` : c);
+  const lab = (c) => (u.ageLabels && L.ages[c] ? `${c} (${L.ages[c]})` : c);
   const sets = gcol ? groupsCmp.map((x) => ({ name: `${x.g}（n=${x.summ.n}）`, summ: x.summ })) : [{ name: `${sp}（n=${summ.n}）`, summ }];
+  const ageNotes = isOwn ? [`年齡組為記錄者自己的年齡分級（${OWN.order.join("、")}），未經 Lemoine et al. (2014) 判定。`] : [];
   const survChart = chartCard("age_surv", (type) => {
-    if (type === "line") return { type, title: `${sp} 存活曲線（${u.sys}）`, yLabel: "存活率", valueFormat: "pct", yFixed: [0, 1],
+    if (type === "line") return { type, title: `${sp} 存活曲線（${sysName}）`, yLabel: "存活率", valueFormat: "pct", yFixed: [0, 1], notes: ageNotes,
       categories: ["出生", ...L.order.map(lab)], series: sets.map((x) => ({ name: x.name, values: [1, ...x.summ.rows.map((r) => r.存活率)] })) };
-    return { type, title: `${sp} 死亡率（${u.sys}）`, yLabel: "死亡率", valueFormat: "pct", categories: L.order.map(lab), series: sets.map((x) => ({ name: x.name, values: x.summ.rows.map((r) => r.死亡率) })) };
+    return { type, title: `${sp} 死亡率（${sysName}）`, yLabel: "死亡率", valueFormat: "pct", notes: ageNotes, categories: L.order.map(lab), series: sets.map((x) => ({ name: x.name, values: x.summ.rows.map((r) => r.死亡率) })) };
   }, { types: ["line", "bar"], defaults: { pointSize: 4, lineWidth: 2, fill: false, legend: "right" } });
   const cmpTbl = gcol && groupsCmp.length ? makeTable([{ k: "組" }, { k: "n", f: "int" }, ...L.order.flatMap((c) => [{ k: "m" + c, label: `${c} 死亡率`, f: "pct" }, { k: "s" + c, label: `${c} 存活率`, f: "pct" }])],
     groupsCmp.map((x) => { const o = { 組: x.g, n: x.summ.n }; x.summ.rows.forEach((r) => { o["m" + r.年齡組] = r.死亡率; o["s" + r.年齡組] = r.存活率; }); return o; }),
-    { name: `${S.site}_年齡組分組_${u.sys}_${sp}`, title: `依「${gcol}」分組`, maxHeight: "300px" }) : null;
+    { name: `${S.site}_年齡組分組_${sysName}_${sp}`, title: `依「${gcol}」分組`, maxHeight: "300px" }) : null;
 
   // --- 年齡結構表
-  const sysCol = (sys) => ({ k: sys, label: sys === "Specific" ? "Specific" : sys.replace("Simplified-", "Simp-"), render: (r) => (r[sys] ? (r["_" + sys].note ? h("span", { title: r["_" + sys].note }, r[sys] + " *") : r[sys]) : h("span", { class: "muted", title: r["_" + sys].note }, "—")),
+  const sysCol = (sys) => ({ k: sys, label: sys === "Specific" ? "Specific" : sys === "自訂" ? "年齡分級" : sys.replace("Simplified-", "Simp-"), render: (r) => (r[sys] ? (r["_" + sys].note ? h("span", { title: r["_" + sys].note }, r[sys] + " *") : r[sys]) : h("span", { class: "muted", title: r["_" + sys].note }, "—")),
     text: (r) => r[sys] || "", cls: (r) => (sys === u.sys ? "star" : "") });
-  const tbl = makeTable([{ k: "流水號" }, { k: "骨骼" }, { k: "上下顎" }, ...Core.MAIN_TEETH.map((k) => ({ k })), sysCol("Specific"), sysCol("Simplified-A"), sysCol("Simplified-B"),
+  const tbl = makeTable([{ k: "流水號" }, { k: "骨骼" }, { k: "上下顎" }, ...Core.MAIN_TEETH.map((k) => ({ k })), sysCol("Specific"), sysCol("Simplified-A"), sysCol("Simplified-B"), ...(hasOwn ? [sysCol("自訂")] : []),
     { k: "判定說明", render: (r) => r["_" + u.sys].note || "", text: (r) => r["_" + u.sys].note || "" }, { k: "其他齒位" }, { k: "側別" }, { k: "來源" }, { k: "檢查" }, { k: "原表列號" }], rows,
   { name: `${S.site}_年齡_${sp}`, title: `年齡結構（${rows.length} 列；— ＝該系統無法判定，滑鼠移上可看原因；* ＝牙齒間不完全一致）`, rowClass: (r) => (r.檢查 ? "warn" : "") });
 
@@ -1107,9 +1146,9 @@ RENDER.age = async (body) => {
 
   const miss = res.missing.length ? h("details", {}, h("summary", {}, `可能遺漏：備註看起來有磨耗、但長表與原表齒位欄都沒有的紀錄（${res.missing.length}）`),
     makeTable([{ k: "原表列號" }, { k: "流水號" }, { k: "骨骼" }, { k: "側" }, { k: "備註" }], res.missing, { name: `${S.site}_年齡可能遺漏_${sp}`, maxHeight: "300px" })) : null;
-  const note = h("div", { class: "muted" }, `來源：${S.parsedDir ? "mandible／tooth 長表＋" : ""}原表「齒位／stage」欄。年齡組依 Lemoine et al. (2014) Table 3（dP4、P4、M1、M2、M3），年齡估計依 Table 7。`);
+  const note = h("div", { class: "muted" }, `來源：${S.parsedDir ? "mandible／tooth 長表＋" : ""}原表「齒位／萌發階段（stage）」欄；上下顎依「上下顎」欄，沒有時看齒位寫法（上M1、M¹、M₁）與備註、骨骼名稱。年齡組依 Lemoine et al. (2014) Table 3（dP4、P4、M1、M2、M3），年齡估計依 Table 7。`);
   body.append(card(null, top, note),
-    h("div", { class: "split" }, card(null, wtbl, wnote), card(null, stbl, snote)),
+    h("div", { class: "split" }, card(null, wtbl, wnote), card(null, stbl, snote, xtab)),
     card("存活曲線／死亡率", chartOpts, cmpEditor, survChart, cmpTbl),
     card(null, tbl, miss),
     card("磨耗等級分布", h("details", {}, h("summary", {}, "展開表格"), distTbl), distOpts, distChart));
@@ -1160,14 +1199,22 @@ RENDER.molars = async (body) => {
   top.append(segs([["M1", "M1"], ["M2", "M2"], ["M3", "M3"], ["unsure", "齒位不確定"]], u.tooth, (v) => { u.tooth = v; markDirty(); renderTab(); }),
     h("span", { class: "ctl" }, "上下顎 ", h("select", { onchange: (e) => { u.jaw = e.target.value; markDirty(); renderTab(); } }, ["全部", "下顎", "上顎", "不明"].map((v) => h("option", { selected: u.jaw === v }, v)))));
   const items = u.tooth === "unsure" ? Core.ALL_MI : Core.MOLAR_ITEMS[u.tooth];
+  // B（最大寬）：可選擇不採用只有單一寬度測量值者（*）
+  for (const r of res.records) if (u.bNoSingle && String(r.B來源 || "").endsWith("*")) { r.B = null; r.B略過 = true; }
   let rows = res.records.filter((r) => (u.tooth === "unsure" ? isUnsure(r) : r.齒位 === u.tooth) && items.some((i) => r[i] !== null && r[i] !== undefined));
   rows = rows.filter((r) => u.jaw === "全部" || (r.上下顎 || "不明") === u.jaw);
   const used = rows.filter((r) => !ex[key(r)]);
+  const bText = (r) => (r.B略過 ? `（${r.B來源}，不採用）` : r.B === null || r.B === undefined ? "" : `${fmtNum(r.B)} (${r.B來源})`);
   const tbl = makeTable([
     { k: "排除", render: (r) => h("input", { type: "checkbox", checked: !!ex[key(r)], onchange: (e) => { if (e.target.checked) ex[key(r)] = true; else delete ex[key(r)]; markDirty(); renderTab(); } }), text: (r) => (ex[key(r)] ? "排除" : "") },
-    { k: "流水號" }, ...(u.tooth === "unsure" ? [{ k: "齒位" }] : []), { k: "上下顎" }, { k: "側別" }, ...items.map((k) => ({ k, f: "num" })), { k: "磨耗" }, { k: "來源" }, { k: "檢查" }, { k: "坑號" }, { k: "層位" }, { k: "文化層" }, { k: "原表列號" }],
+    { k: "流水號" }, ...(u.tooth === "unsure" ? [{ k: "齒位" }] : []), { k: "上下顎" }, { k: "側別" },
+    ...items.map((k) => (k === "B" ? { k, num: true, render: (r) => (r.B略過 ? h("span", { class: "muted" }, bText(r)) : bText(r)), text: bText } : { k, f: "num" })),
+    { k: "磨耗" }, { k: "來源" }, { k: "檢查" }, { k: "坑號" }, { k: "層位" }, { k: "文化層" }, { k: "原表列號" }],
   rows, { name: `${S.site}_${sp}_${u.tooth}`, title: `${sp} ${u.tooth === "unsure" ? "齒位不確定" : u.tooth}（${used.length}/${rows.length} 顆採用）`,
     rowClass: (r) => [ex[key(r)] ? "off" : "", r._outlier ? "warn" : ""].join(" ") });
+  const bBox = h("div", { class: "muted", style: { marginTop: "6px" } },
+    h("div", {}, "B（最大寬）：清單有 B 欄（或寬度值標註「(B)」）時用原始 B；否則由 WA、WP（M3 另有 WM）中較大者轉換，括號內為來源，例如 13.03 (WP)。只有一個寬度測量值時加 *，例如 12.94 (WA*)。用於和只記錄 B 的早期資料比較。"),
+    h("label", {}, h("input", { type: "checkbox", checked: !!u.bNoSingle, onchange: (e) => { u.bNoSingle = e.target.checked; markDirty(); renderTab(); } }), " B 不採用只有單一寬度測量值者（*）"));
   // 描述統計（不含排除）
   const stats = [];
   for (const jaw of ["下顎", "上顎", ""]) for (const it of items) {
@@ -1184,13 +1231,16 @@ RENDER.molars = async (body) => {
   const ch = chartCard("molars", (type) => {
     const gs = Core.groupBy(used, groupOf);
     const lab = { title: `${sp} ${u.tooth === "unsure" ? "齒位不確定" : u.tooth}`, xLabel: `${u.x} (mm)`, yLabel: type === "hist" ? "件數" : `${u.y} (mm)` };
-    if (type === "hist") return { ...lab, type, series: [...gs].map(([g, rs]) => ({ name: g, values: rs.map((r) => r[u.x]).filter((v) => v !== null && v !== undefined) })) };
-    return { ...lab, type: "scatter", series: [...gs].map(([g, rs]) => ({ name: g, points: rs.filter((r) => r[u.x] != null && r[u.y] != null).map((r) => ({ x: r[u.x], y: r[u.y], label: r.流水號 })) })) };
+    // 用到 B 時，圖下加註 B 的來源（只計入圖中實際畫出的牙）
+    const drawn = type === "hist" ? used.filter((r) => r[u.x] != null) : used.filter((r) => r[u.x] != null && r[u.y] != null);
+    const notes = u.x === "B" || (type !== "hist" && u.y === "B") ? Core.bNotes(drawn) : [];
+    if (type === "hist") return { ...lab, type, notes, series: [...gs].map(([g, rs]) => ({ name: g, values: rs.map((r) => r[u.x]).filter((v) => v !== null && v !== undefined) })) };
+    return { ...lab, type: "scatter", notes, series: [...gs].map(([g, rs]) => ({ name: g, points: rs.filter((r) => r[u.x] != null && r[u.y] != null).map((r) => ({ x: r[u.x], y: r[u.y], label: r.流水號 + (r.B來源 && (u.x === "B" || u.y === "B") ? ` B=${r.B來源}` : "") })) })) };
   }, { types: ["scatter", "hist"], defaults: { fillOpacity: 0.6, strokeWidth: 1, legend: "right" } });
-  const other = res.other.length ? h("details", {}, h("summary", {}, `其他測量代號（L、B、MWA…，未自動對應；${res.other.length}）`),
+  const other = res.other.length ? h("details", {}, h("summary", {}, `其他測量代號（L、MWA…，未自動對應；${res.other.length}）`),
     makeTable([{ k: "流水號" }, { k: "骨骼" }, { k: "上下顎" }, { k: "側別" }, { k: "齒位" }, { k: "測量" }, { k: "磨耗" }, { k: "來源" }], res.other, { name: `${S.site}_${sp}_其他測量代號`, maxHeight: "260px" })) : null;
-  body.append(card(null, top, h("div", { class: "muted" }, "主要來源為原表兩組「齒位、GL、WA、WP、WM、stage」欄，長表只補缺。橘色＝疑似離群（偏離中位數 25% 以上）；勾「排除」後不進入統計與圖表（儲存設定後保留）。")),
-    h("div", { class: "split" }, card(null, tbl, other), card(null, statTbl)), card("圖表", chartOpts, ch));
+  body.append(card(null, top, h("div", { class: "muted" }, "主要來源為原表兩組「齒位、GL、WA、WP、WM、stage」欄（或欄位對照指定的齒位、萌發階段與測量欄），長表只補缺。橘色＝疑似離群（偏離中位數 25% 以上）；勾「排除」後不進入統計與圖表（儲存設定後保留）。")),
+    h("div", { class: "split" }, card(null, tbl, bBox, other), card(null, statTbl)), card("圖表", chartOpts, ch));
 };
 
 // ===== 說明 =====
@@ -1200,7 +1250,9 @@ RENDER.help = (body) => {
 <li>按「選擇『獸骨資料整理』資料夾」，瀏覽器詢問權限時選「允許編輯」，設定與圖檔才能直接存回資料夾。</li>
 <li>選遺址與清單後按「載入」。左側「資料篩選」可依文化層等欄位排除部分紀錄，所有分頁會立即重算。</li>
 <li>各分頁的調整（物種合併與順序、MNI 採計部位、表面痕寫法歸類、性別判定修改、臼齒排除、圖表樣式）按左下「儲存設定到『分析結果』」後才會保存。</li>
-<li>年齡分頁依 Lemoine et al. (2014) 把每列（流水號＋上下顎）判定為 Specific（1–10）、Simplified-A（A–G）、Simplified-B（I–IV）年齡組，並畫存活曲線；磨耗寫法先在左側對照表轉成分數。</li>
+<li>年齡分頁依 Lemoine et al. (2014) 把每列（流水號＋上下顎）判定為 Specific（1–10）、Simplified-A（A–G）、Simplified-B（I–IV）年齡組，並畫存活曲線；磨耗寫法先在左側對照表轉成分數（純數字直接當作 Lemoine 分數）。清單有「年齡分級」欄時，可改選「自訂」使用記錄者自己的分級，並可看兩者的對照表。</li>
+<li>依物種分開記錄、一顆牙一列的清單（例如豬顎骨表），在「欄位對照…」指定上下顎、齒位、萌發階段、年齡分級與 GL、WA、WM、WP、B 欄，就不必從備註判讀。上下顎欄可寫 U／L、上／下、upper／lower；齒位也可寫 上M1、M¹（上顎）、M₁（下顎）。</li>
+<li>臼齒測量的 B（最大寬）：有原始 B 時直接使用；否則取 WA、WP（M3 另含 WM）中較大者，標示來源，例如 13.03 (WP)；只有一個寬度值時加 *，例如 12.94 (WA*)。以 B 繪圖時，圖下自動加註換算方式（可在樣式面板改寫或關閉）。</li>
 <li>圖表右側可改顏色、填滿圖樣（斜線、點點、交叉…）與點形狀；「黑白印刷樣式」一鍵改成黑灰色＋不同圖樣。</li>
 <li>表格可「複製表格」直接貼到試算表，或「匯出 CSV」；圖表可「匯出圖檔」，PNG 可設定公分＋DPI（會寫入 DPI 資訊，置入 Word 時尺寸正確）或像素＋倍率，也可存 SVG 向量檔。</li>
 </ol>

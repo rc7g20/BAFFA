@@ -68,6 +68,16 @@ const Core = (() => {
     { k: "目", req: false, syn: ["目", "order"] },
     { k: "科", req: false, syn: ["科", "family"] },
     { k: "屬", req: false, syn: ["屬", "genus"] },
+    // 牙齒（依物種分開記錄、一顆牙一列的清單）：有這些欄位時不必從備註判讀
+    { k: "上下顎", req: false, syn: ["上下顎", "上/下", "上下", "上下顎別", "jaw", "upper/lower", "u/l"], desc: "U／L、上／下、upper／lower" },
+    { k: "齒位", req: false, syn: ["齒位", "tooth", "tooth position", "齒種"], desc: "M1、P4、dP4…；也可寫 上M1、M¹、M₁" },
+    { k: "萌發階段", req: false, syn: ["萌發階段", "stage", "萌發與磨耗", "磨耗", "磨耗階段", "wear", "wear stage", "tws"], desc: "Lemoine 分數或磨耗寫法（Grant a–n、C、V、E…）" },
+    { k: "年齡分級", req: false, syn: ["年齡分級", "年齡級別", "年齡組", "年齡等級", "age class", "age group"], desc: "記錄者自己的年齡分級（可選擇改用）" },
+    { k: "GL", req: false, syn: ["gl"], desc: "臼齒長" },
+    { k: "WA", req: false, syn: ["wa"], desc: "前端最大寬" },
+    { k: "WM", req: false, syn: ["wm"], desc: "中段最大寬（M3）" },
+    { k: "WP", req: false, syn: ["wp"], desc: "後端最大寬" },
+    { k: "B", req: false, syn: ["b", "bmax"], desc: "最大寬（早期資料）" },
   ];
   const TAXON_LEVELS = ["綱", "目", "科", "屬", "物種"];
   /** 回傳 {標準欄位: 原始欄名 | ""} */
@@ -599,6 +609,8 @@ n/a,-
         a.判定詞 = [`性別欄：${r.性別}`, a.判定詞].filter(Boolean).join("、");
       }
       if (!a) continue;
+      const cj = jawOfValue(r.上下顎); if (cj) a.上下顎 = cj;
+      if (a.犬齒依據 === "否" && /^(d?C|canine|犬齒)$/i.test(splitPos(r.齒位).pos || String(r.齒位 ?? "").trim())) a.犬齒依據 = "是";
       const auto = a.犬齒依據 === "是" && a.性別 !== "矛盾";
       const reason = auto ? "" : a.性別 === "矛盾" ? "性別詞互相矛盾" : "未提到犬齒，不採計";
       const o = override[r.流水號] || {};
@@ -636,6 +648,31 @@ n/a,-
   const colOfPos = (p) => ({ dP4: "dp4", P4: "P4", M1: "M1", M2: "M2", M3: "M3" })[p] || null;
   const isNum = (v) => v !== "" && v !== null && v !== undefined && !isNaN(Number(v));
 
+  // 上下顎欄的寫法 → 上顎／下顎（這一欄裡 L＝lower，不是左側）
+  function jawOfValue(v) {
+    const s = String(v ?? "").trim().replace(/[?？]+$/, "").trim();
+    if (!s) return "";
+    if (/^(u|up|upper|上|上顎|上頜|max|maxilla|maxillary|mx)$/i.test(s)) return "上顎";
+    if (/^(l|lo|low|lower|下|下顎|下頜|mand|mandible|mandibular|md)$/i.test(s)) return "下顎";
+    return "";
+  }
+  const SUP = { "¹": "1", "²": "2", "³": "3", "⁴": "4" }, SUB = { "₁": "1", "₂": "2", "₃": "3", "₄": "4" };
+  /** 齒位寫法中帶的上下顎：上M1、M1下、上顎M1、M¹（上）、M₁（下）→ {pos, jaw} */
+  function splitPos(p) {
+    let s = String(p ?? "").trim(), jaw = "";
+    const m = /^(上顎|上頜|下顎|下頜|上|下)\s*(.+)$/.exec(s) || /^(.+?)\s*(上顎|上頜|下顎|下頜|上|下)$/.exec(s);
+    if (m) { const j = /^[上下]/.test(m[1]) ? m[1] : m[2]; jaw = j[0] === "上" ? "上顎" : "下顎"; s = /^[上下]/.test(m[1]) ? m[2] : m[1]; }
+    if (/[¹²³⁴]/.test(s)) { jaw ||= "上顎"; s = s.replace(/[¹²³⁴]/g, (c) => SUP[c]); }
+    if (/[₁₂₃₄]/.test(s)) { jaw ||= "下顎"; s = s.replace(/[₁₂₃₄]/g, (c) => SUB[c]); }
+    return { pos: normPos(s), jaw };
+  }
+  /** 一列的上下顎：上下顎欄 → 齒位寫法 → 備註與骨骼名稱 */
+  function jawOfRow(cfg, r, posRaw) {
+    return jawOfValue(r.上下顎) || splitPos(posRaw).jaw || jawFrom(cfg, String(r.備註 || ""), r.骨骼);
+  }
+  /** 萌發階段／磨耗：第一組用「萌發階段」標準欄（沒有時用 stage），第二組用 stage.1 */
+  const stageOf = (r, suf) => String((suf ? r["stage" + suf] : r.萌發階段 ?? r.stage) ?? "").trim();
+
   function collectTeeth(cfg, wide, longs, log) {
     const recs = [];
     for (const bone of ["mandible", "tooth", "maxilla"]) {
@@ -648,17 +685,18 @@ n/a,-
           磨耗: String(r.磨耗 || "").trim(), 來源: `長表_${bone}` });
       }
     }
-    for (const [pc, sc, wmc] of [["齒位", "stage", "WM"], ["齒位.1", "stage.1", "WM.1"]]) {
+    for (const suf of ["", ".1"]) {
+      const pc = "齒位" + suf, wmc = "WM" + suf;
       for (const r of wide) {
         if (!(pc in r) || r[pc] === "") continue;
-        let stage = String(r[sc] || "").trim();
+        let stage = stageOf(r, suf);
         const wm = String(r[wmc] || "").trim();
         if (!stage && wm && !isNum(wm)) {
           stage = wm;
           log.push({ 類型: "磨耗放在 WM 欄", 流水號: r.流水號, 原表列號: r._列號, 內容: `${pc}=${r[pc]}：WM 欄「${wm}」視為磨耗` });
         }
-        recs.push({ 流水號: r.流水號, 骨骼: r.骨骼, 上下顎: jawFrom(cfg, String(r.備註 || ""), r.骨骼), 齒位: normPos(r[pc]),
-          側別: normalizeSide(r.側), 磨耗: stage, 來源: "原表齒位欄" });
+        recs.push({ 流水號: r.流水號, 骨骼: r.骨骼, 上下顎: jawOfRow(cfg, r, r[pc]), 齒位: splitPos(r[pc]).pos,
+          側別: normalizeSide(r.側), 磨耗: stage, 來源: "原表齒位欄", 年齡分級: String(r.年齡分級 ?? "").trim() });
       }
     }
     return recs;
@@ -667,7 +705,15 @@ n/a,-
   function age(rows, cfg, sp, longs) {
     const log = [];
     const wide = rows.filter((r) => r._sp === sp);
-    let rec = collectTeeth(cfg, wide, longs, log).filter((r) => r.磨耗 && r.齒位);
+    const all = collectTeeth(cfg, wide, longs, log);
+    let rec = all.filter((r) => r.磨耗 && r.齒位);
+    // 記錄者自己的年齡分級（年齡分級欄）：同一流水號＋上下顎的值
+    const own = new Map();
+    for (const r of all) if (r.年齡分級) { const k = r.流水號 + "\u0001" + r.上下顎; if (!own.has(k)) own.set(k, []); if (!own.get(k).includes(r.年齡分級)) own.get(k).push(r.年齡分級); }
+    for (const [k, v] of own) if (!rec.some((r) => r.流水號 + "\u0001" + r.上下顎 === k)) {
+      const [id, jaw] = k.split("\u0001"); const r0 = all.find((r) => r.流水號 === id && r.上下顎 === jaw);
+      rec.push({ ...r0, 齒位: "", 磨耗: "", 來源: "年齡分級欄" });
+    }
     const seen = new Set();
     rec = rec.filter((r) => { const k = [r.流水號, r.上下顎, r.齒位, r.側別, r.磨耗, r.來源].join("|"); if (seen.has(k)) return false; seen.add(k); return true; });
     for (const [, d] of groupBy(rec, (r) => r.流水號)) {
@@ -681,6 +727,7 @@ n/a,-
       MAIN_TEETH.forEach((c) => (row[c] = ""));
       const other = [], conflicts = [];
       for (const [pos, dd] of groupBy(d, (r) => r.齒位)) {
+        if (!pos) continue;
         const vals = []; const low = new Set();
         for (const x of dd) if (!low.has(x.磨耗.toLowerCase())) { low.add(x.磨耗.toLowerCase()); vals.push(x.磨耗); }
         const c = colOfPos(pos);
@@ -692,6 +739,9 @@ n/a,-
       row.其他齒位 = other.join("; ");
       row.側別 = uniq(d.map((r) => r.側別)).filter((s) => s && s !== "-").join("、");
       row.來源 = uniq(d.map((r) => r.來源)).join("、");
+      const ov = own.get(row.流水號 + "\u0001" + row.上下顎) || own.get(row.流水號 + "\u0001") || [];
+      row.年齡分級 = ov.length === 1 ? ov[0] : "";
+      if (ov.length > 1) conflicts.push(`年齡分級不一致（${ov.join("、")}）`);
       row.檢查 = conflicts.join("；");
       row.原表列號 = rowNo.get(row.流水號) ?? "";
       out.push(row);
@@ -781,6 +831,7 @@ n/a,-
     s = s.trim();
     if (!s) return null;
     for (const [re, expr, note, flag] of WORDS) if (re.test(s)) return { expr, note, flag: !!flag };
+    if (/^\d{1,2}$/.test(s) && Number(s) <= 20) return { expr: String(Number(s)), note: "數字視為 Lemoine 分數" };
     if (/^[a-hj-n]$/.test(s)) return { expr: String(LETTER[s]), note: `Grant ${s}` };
     if (/^[a-hj-n]\d$/.test(s)) return { expr: String(LETTER[s[0]]), note: `Grant ${s[0]}（去掉 ${s[1]}）`, flag: true };
     const UP = { U: ["6", "U：未磨耗"], V: ["2", "V：齒囊中可見"], C: ["1-3", "C：齒囊中（也可能是磨耗 c）"], E: ["4-5", "E：萌出中（也可能是磨耗 e）"], H: ["5", "H：萌出一半"] };
@@ -796,12 +847,12 @@ n/a,-
     const q = /[?？]$/.test(s); if (q) s = s.replace(/[?？]+$/, "").trim();
     let r = parseWearOne(s);
     if (!r) {
-      const m = /^(.+?)\s*[-~–／\/]\s*(.+)$/.exec(s);    // 例：f-g、d-e、cr-v
+      const m = /^(.+?)\s*(?:[-~–／\/、,，]|或|or)\s*(.+)$/i.exec(s);    // 例：f-g、d-e、cr-v、2或1
       if (m) {
         const a = parseWearOne(m[1]), b = parseWearOne(m[2]);
         if (a && b) {
           const sa = scoresOf(a.expr), sb = scoresOf(b.expr);
-          r = { expr: `${Math.min(...sa, ...sb)}-${Math.max(...sa, ...sb)}`, note: `${a.note} 至 ${b.note}` };
+          r = { expr: `${Math.min(...sa, ...sb)}-${Math.max(...sa, ...sb)}`, note: a.note === b.note ? `${a.note}（${m[1]}～${m[2]}）` : `${a.note} 至 ${b.note}` };
         }
       }
     }
@@ -847,8 +898,17 @@ n/a,-
     if (top.length > 1) return { cls: null, note: `可能 ${top.join("/")}`, used };
     return { cls: top[0], note: max < used.length ? "牙齒間不完全一致（取眾數）" : "", used };
   }
+  /** 記錄者自己的年齡分級：依 orderText（逗號分隔，由年輕到年老）排列；沒列到的值依字母／數字順序接在後面 */
+  function ownSystem(values, orderText = "") {
+    const vals = uniq(values.filter(Boolean));
+    const given = String(orderText).split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean);
+    const rest = vals.filter((v) => !given.includes(v)).sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
+    const order = given.concat(rest);
+    return { order, ages: Object.fromEntries(order.map((c) => [c, ""])), own: true };
+  }
+  /** sys：Lemoine 系統名稱，或 ownSystem() 的結果 */
   function lemoineSummary(assigned, sys) {
-    const L = LEMOINE[sys];
+    const L = typeof sys === "string" ? LEMOINE[sys] : sys;
     const n = assigned.length;
     let cum = 0;
     const rows = L.order.map((c) => {
@@ -900,8 +960,35 @@ n/a,-
   }
 
   // ---------------------------------------------------------------- 臼齒測量
-  const MOLAR_ITEMS = { M1: ["GL", "WA", "WP"], M2: ["GL", "WA", "WP"], M3: ["GL", "WA", "WM", "WP"] };
-  const ALL_MI = ["GL", "WA", "WM", "WP"];
+  const MOLAR_ITEMS = { M1: ["GL", "WA", "WP", "B"], M2: ["GL", "WA", "WP", "B"], M3: ["GL", "WA", "WM", "WP", "B"] };
+  const ALL_MI = ["GL", "WA", "WM", "WP", "B"];
+  const WIDTHS = ["WA", "WM", "WP"];
+  const B_MARK = /[(（]\s*B\s*[)）]\s*$/i;   // 例：WA 欄寫「8.03(B)」＝這是 B，不是 WA
+
+  /** 最大寬 B：有原始 B 用原始 B；否則取 WA、WM、WP 中最大者（M1、M2 沒有 WM）。只有一個寬度測量值時來源加 * */
+  function deriveB(rec) {
+    if (rec.B !== null && rec.B !== undefined) { rec.B來源 = "B"; return; }
+    const have = WIDTHS.filter((it) => rec[it] !== null && rec[it] !== undefined && !isNaN(rec[it]));
+    if (!have.length) { rec.B = null; rec.B來源 = ""; return; }
+    let best = have[0];
+    for (const it of have) if (rec[it] > rec[best]) best = it;
+    rec.B = rec[best];
+    rec.B來源 = best + (have.length === 1 ? "*" : "");
+  }
+  /** 使用 B 繪圖時的說明文字 */
+  function bNotes(recs) {
+    const d = recs.filter((r) => r.B !== null && r.B !== undefined);
+    const conv = d.filter((r) => r.B來源 && r.B來源 !== "B");
+    const orig = d.length - conv.length;
+    const notes = [];
+    if (conv.length) notes.push("最大寬測量值(B)取自前端最大寬(WA)與後端最大寬(WP)中較大的測量值。");
+    const wm = conv.filter((r) => r.B來源.startsWith("WM"));
+    if (wm.length) notes.push(`其中 ${wm.length} 件 M3 的中段最大寬(WM)大於 WA，B 取自 WM。`);
+    const one = conv.filter((r) => r.B來源.endsWith("*"));
+    if (one.length) notes.push(`${one.length} 件只有單一寬度測量值（表中標 *），B 即為該值。`);
+    if (conv.length && orig) notes.push(`另有 ${orig} 件為原始記錄的 B 值。`);
+    return notes;
+  }
   function cleanVal(v) {
     const s = String(v ?? "").trim();
     if (["", "-", "—", "x", "X", "NA", "na"].includes(s)) return [null, ""];
@@ -918,11 +1005,17 @@ n/a,-
       const pc = "齒位" + suf;
       for (const r of wide) {
         if (!(pc in r) || r[pc] === "") continue;
-        const rec = { 流水號: r.流水號, 骨骼: r.骨骼, 上下顎: jawFrom(cfg, String(r.備註 || ""), r.骨骼), 側別: normalizeSide(r.側),
-          齒位: normPos(r[pc]), 磨耗: String(r["stage" + suf] || "").trim(), 來源: "原表齒位欄", 檢查: [],
+        const rec = { 流水號: r.流水號, 骨骼: r.骨骼, 上下顎: jawOfRow(cfg, r, r[pc]), 側別: normalizeSide(r.側),
+          齒位: splitPos(r[pc]).pos, 磨耗: stageOf(r, suf), 來源: "原表齒位欄", 檢查: [],
           坑號: r.坑號 || "", 層位: r.層位 || "", 文化層: r.文化層 || "", 原表列號: r._列號 };
         for (const it of ALL_MI) {
           let [v, note] = cleanVal(r[it + suf]);
+          if (v !== null && it !== "B" && B_MARK.test(String(r[it + suf]))) {
+            if (rec.B === null || rec.B === undefined) rec.B = v;
+            rec.檢查.push(`${it} 欄「${String(r[it + suf]).trim()}」標註 (B)，視為原始 B`);
+            v = null; note = "";
+          }
+          if (it === "B" && v === null && rec.B !== undefined && rec.B !== null) { v = rec.B; }
           rec[it] = v;
           if (note) {
             if (it === "WM" && !rec.磨耗 && note.startsWith("非數值")) {
@@ -970,6 +1063,7 @@ n/a,-
         recs.push(rec); have.set(k, rec);
       }
     }
+    recs.forEach(deriveB);
     // 疑似離群
     for (const pos of Object.keys(MOLAR_ITEMS)) for (const jaw of ["下顎", "上顎"]) for (const it of ALL_MI) {
       const g = recs.filter((r) => r.齒位 === pos && r.上下顎 === jaw && r[it] !== null && r[it] !== undefined);
@@ -995,8 +1089,8 @@ n/a,-
   return {
     parseCSV, fromMatrix, taxOf, FIELDS, TAXON_LEVELS, detectFields, applyFields, isKnownElement, lookupElement, toCSV, groupBy, sum, uniq, qtyOf, makeConfig, normalizeElement, elementInfo, normalizeSide, zonesOf,
     defaultSpeciesGroups, groupsFromCSV, groupsToCSV, resolveSpecies, prepare, fauna, mni, mniDefault, chromatic,
-    elements, sex, age, marks, molars, describe, normPos, normMark, wearRank,
-    LEMOINE, SYSTEMS, defaultWearScore, scoresOf, toothClasses, lemoineAssign, lemoineSummary,
+    elements, sex, age, marks, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
+    LEMOINE, SYSTEMS, defaultWearScore, scoresOf, toothClasses, lemoineAssign, lemoineSummary, ownSystem,
     MAIN_TEETH, MARK_ITEMS, MOLAR_ITEMS, ALL_MI, SEX_ROWS, REGION_ORDER, NON_TAXON, DEFAULT_ELEMENTS, DEFAULT_ALIASES,
   };
 })();
