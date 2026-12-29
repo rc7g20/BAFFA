@@ -52,7 +52,7 @@ const Core = (() => {
   // ---------------------------------------------------------------- 欄位對照
   // 標準欄位 → 可能的原始欄名（不分大小寫）；required 為必要欄位
   const FIELDS = [
-    { k: "物種", req: true, syn: ["物種", "種", "species", "taxon", "taxa"] },
+    { k: "物種", req: true, syn: ["辨識結果", "最細辨識結果", "辨識單元", "物種", "種", "species", "taxon", "taxa"], desc: "分析時使用的名稱（最細辨識結果）" },
     { k: "骨骼", req: true, syn: ["骨骼", "骨骼部位", "部位", "element", "bone", "skeletal element"] },
     { k: "數量", req: false, syn: ["數量", "qty", "nisp", "件數", "count", "n", "quantity"] },
     { k: "側", req: false, syn: ["側", "側別", "side"] },
@@ -68,6 +68,7 @@ const Core = (() => {
     { k: "目", req: false, syn: ["目", "order"] },
     { k: "科", req: false, syn: ["科", "family"] },
     { k: "屬", req: false, syn: ["屬", "genus"] },
+    { k: "種", req: false, syn: ["種", "物種", "species"], desc: "另有「辨識結果」欄時，只記到種的欄位" },
     // 牙齒（依物種分開記錄、一顆牙一列的清單）：有這些欄位時不必從備註判讀
     { k: "上下顎", req: false, syn: ["上下顎", "上/下", "上下", "上下顎別", "jaw", "upper/lower", "u/l"], desc: "U／L、上／下、upper／lower" },
     { k: "齒位", req: false, syn: ["齒位", "tooth", "tooth position", "齒種"], desc: "M1、P4、dP4…；也可寫 上M1、M¹、M₁" },
@@ -79,7 +80,8 @@ const Core = (() => {
     { k: "WP", req: false, syn: ["wp"], desc: "後端最大寬" },
     { k: "B", req: false, syn: ["b", "bmax"], desc: "最大寬（早期資料）" },
   ];
-  const TAXON_LEVELS = ["綱", "目", "科", "屬", "物種"];
+  const RANKS = ["綱", "目", "科", "屬", "種"];
+  const TAXON_LEVELS = [...RANKS, "辨識結果", "物種"];
   /** 回傳 {標準欄位: 原始欄名 | ""} */
   function detectFields(header, saved = {}) {
     const low = new Map(header.map((x) => [String(x).toLowerCase().trim(), x]));
@@ -87,16 +89,15 @@ const Core = (() => {
     for (const f of FIELDS) {
       if (saved[f.k] !== undefined && (saved[f.k] === "" || header.includes(saved[f.k]))) { out[f.k] = saved[f.k]; continue; }
       out[f.k] = "";
-      for (const s of f.syn) if (low.has(s)) { out[f.k] = low.get(s); break; }
+      for (const s of f.syn) if (low.has(s) && !(f.k === "種" && low.get(s) === out.物種)) { out[f.k] = low.get(s); break; }
     }
     return out;
   }
   /** 依對照在每列加上標準欄位（保留原欄位）；回傳缺少的必要欄位 */
   function applyFields(rows, map) {
-    for (const [std, src] of Object.entries(map)) {
-      if (!src || src === std) continue;
-      for (const r of rows) r[std] = r[src];
-    }
+    // 先取出所有原始值再寫入：標準欄名可能和另一個原始欄名相同（例如 辨識結果→物種、物種→種）
+    const use = Object.entries(map).filter(([std, src]) => src && src !== std);
+    for (const r of rows) { const v = use.map(([, src]) => r[src]); use.forEach(([std], i) => { r[std] = v[i]; }); }
     return FIELDS.filter((f) => f.req && !map[f.k]).map((f) => f.k);
   }
 
@@ -201,6 +202,117 @@ Cervus nippon,梅花鹿,Y
 獐屬,獐,Y
 水鹿屬,水鹿,Y
 `;
+  /** 分類對照：名稱（辨識結果或原始寫法）→ 上層分類。程式/設定/物種分類.csv 的內容優先，沒列到的用這份預設 */
+  const DEFAULT_TAXA = `辨識結果,原始寫法,綱,目,科,屬,種,備註
+哺乳綱,mammal;mammalia;哺乳類,哺乳綱,,,,,
+野豬屬,Sus;豬,哺乳綱,偶蹄目,豬科,野豬屬,,
+野豬,Sus scrofa,哺乳綱,偶蹄目,豬科,野豬屬,野豬,
+鹿科,cervus;cervidae,哺乳綱,偶蹄目,鹿科,,,cervus 可能是指 cervidae，只到鹿科
+小型鹿,小鹿,哺乳綱,偶蹄目,鹿科,,,只確認到鹿科
+臺灣梅花鹿,台灣梅花鹿;梅花鹿;Cervus nippon,哺乳綱,偶蹄目,鹿科,鹿屬,臺灣梅花鹿,
+臺灣水鹿,台灣水鹿;水鹿,哺乳綱,偶蹄目,鹿科,水鹿屬,臺灣水鹿,
+山羌,muntjac;Muntiacus reevesi;羌,哺乳綱,偶蹄目,鹿科,麂屬,山羌,
+獐,Hydropotes inermis,哺乳綱,偶蹄目,鹿科,獐屬,獐,
+牛科,bovidae,哺乳綱,偶蹄目,牛科,,,
+臺灣野山羊,台灣野山羊,哺乳綱,偶蹄目,牛科,鬣羚屬,臺灣野山羊,
+有角下目,,哺乳綱,偶蹄目,,,,
+犬,lupus;狗;Canis familiaris;Canis lupus familiaris,哺乳綱,食肉目,犬科,犬屬,犬,
+犬屬,Canis,哺乳綱,食肉目,犬科,犬屬,,
+獾屬,meles;狗獾(種未定),哺乳綱,食肉目,貂科,獾屬,,
+歐亞水獺,Lutra lutra,哺乳綱,食肉目,貂科,水獺屬,歐亞水獺,
+臺灣黑熊,台灣黑熊,哺乳綱,食肉目,熊科,棕熊屬,臺灣黑熊,
+石虎,Prionailurus bengalensis;豹貓,哺乳綱,食肉目,貓科,豹貓屬,石虎,
+食蟹獴,Herpestes urva;Urva urva;棕簑貓,哺乳綱,食肉目,獴科,食蟹獴屬,食蟹獴,
+靈貓科,Viverridae,哺乳綱,食肉目,靈貓科,,,
+白鼻心,Paguma larvata,哺乳綱,食肉目,靈貓科,花面狸屬,白鼻心,
+麝香貓,Viverricula indica,哺乳綱,食肉目,靈貓科,小靈貓屬,麝香貓,
+食肉目,carnivora,哺乳綱,食肉目,,,,
+兔屬,lepus,哺乳綱,兔形目,兔科,兔屬,,
+臺灣野兔,台灣野兔,哺乳綱,兔形目,兔科,兔屬,臺灣野兔,
+囓齒目,rodent;rodentia;齧齒目,哺乳綱,囓齒目,,,,
+倉鼠科,Cricetidae,哺乳綱,囓齒目,倉鼠科,,,
+鼠科,Muridae,哺乳綱,囓齒目,鼠科,,,
+大鼠屬,,哺乳綱,囓齒目,鼠科,大鼠屬,,
+赤背條鼠,,哺乳綱,囓齒目,鼠科,姬鼠屬,赤背條鼠,
+小黃腹鼠,,哺乳綱,囓齒目,鼠科,家鼠屬,小黃腹鼠,
+鬼鼠,Bandicota indica,哺乳綱,囓齒目,鼠科,板齒鼠屬,鬼鼠,
+人,homo;Homo sapiens,哺乳綱,靈長目,人科,人屬,人,
+臺灣獼猴,台灣獼猴,哺乳綱,靈長目,獼猴科,獼猴屬,臺灣獼猴,
+海豚科,Delphinidae,哺乳綱,鯨目,海豚科,,,
+海洋哺乳類,海洋哺乳類生物,哺乳綱,,,,,只確認到哺乳綱
+穿山甲,Manis pentadactyla,哺乳綱,鱗甲目,穿山甲科,穿山甲屬,穿山甲,
+尖鼠科,Soricidae;鼩鼱,哺乳綱,鼩蝟目,尖鼠科,,,
+鼩形目,,哺乳綱,鼩形目,,,,
+鳥綱,aves;bird;鳥類,鳥綱,,,,,
+雀形目,Passeri;Passeriformes,鳥綱,雀形目,,,,
+雁鴨科,Anatidae,鳥綱,雁形目,雁鴨科,,,
+雉科,Phasianidae,鳥綱,雞形目,雉科,,,
+家雞,雞,鳥綱,雞形目,雉科,原雞屬,家雞,
+環頸雉,,鳥綱,雞形目,雉科,雉屬,環頸雉,
+藍腹鷴,,鳥綱,雞形目,雉科,鷴屬,藍腹鷴,
+鰹鳥科,,鳥綱,鰹鳥目,鰹鳥科,,,
+鴴科,Charadriidae,鳥綱,鴴形目,鴴科,,,
+鷗科,Laridae,鳥綱,鴴形目,鷗科,,,
+鳩鴿科,Columbidae,鳥綱,鴿形目,鳩鴿科,,,
+鷺科,Ardeidae,鳥綱,鵜形目,鷺科,,,
+紫鷺,,鳥綱,鵜形目,鷺科,蒼鷺屬,紫鷺,
+信天翁屬,,鳥綱,鸌形目,信天翁科,信天翁屬,,
+爬蟲綱,reptile;reptilia;爬蟲類,爬蟲綱,,,,,
+龜鱉目,testudines;turtle,爬蟲綱,龜鱉目,,,,
+有鱗目,squamata,爬蟲綱,有鱗目,,,,
+蛇,snake;serpentes,爬蟲綱,有鱗目,,,,
+兩生綱,兩棲類;兩生類;兩棲綱;amphibia;amphibian,兩生綱,,,,,
+無尾目,Anura(蛙類);Anura;蛙;蛙類,兩生綱,無尾目,,,,
+條鰭魚綱,fish;硬骨魚;Actinopterygii,條鰭魚綱,,,,,fish 都是硬骨魚
+沙鮻科,,條鰭魚綱,刺尾鯛目,沙鮻科,,,
+石首魚科,,條鰭魚綱,刺尾鯛目,石首魚科,,,
+石鱸科,,條鰭魚綱,刺尾鯛目,石鱸科,,,
+星雞魚,,條鰭魚綱,刺尾鯛目,石鱸科,雞魚屬,星雞魚,
+笛鯛科,,條鰭魚綱,刺尾鯛目,笛鯛科,,,
+鯛科,,條鰭魚綱,刺尾鯛目,鯛科,,,
+棘鯛屬,,條鰭魚綱,刺尾鯛目,鯛科,棘鯛屬,,
+鰏科,,條鰭魚綱,刺尾鯛目,鰏科,,,
+胡瓜魚科,,條鰭魚綱,胡瓜魚目,胡瓜魚科,,,
+隆頭魚科,,條鰭魚綱,隆頭魚目,隆頭魚科,,,
+四齒魨科,,條鰭魚綱,魨形目,四齒魨科,,,
+鯉科,,條鰭魚綱,鯉形目,鯉科,,,
+鯔科,,條鰭魚綱,鯔形目,鯔科,,,
+帶魚科,,條鰭魚綱,鯖形目,帶魚科,,,
+鯖科,,條鰭魚綱,鯖形目,鯖科,,,
+馬加鰆屬,,條鰭魚綱,鯖形目,鯖科,馬加鰆屬,,
+鮪屬,,條鰭魚綱,鯖形目,鯖科,鮪屬,,
+鯡科,,條鰭魚綱,鯡形目,鯡科,,,
+鯷科,,條鰭魚綱,鯡形目,鯷科,,,
+海鯰科,,條鰭魚綱,鯰形目,海鯰科,,,
+斑海鯰,,條鰭魚綱,鯰形目,海鯰科,海鯰屬,斑海鯰,
+內爾褶囊海鯰,,條鰭魚綱,鯰形目,海鯰科,褶囊海鯰屬,內爾褶囊海鯰,
+鬍鯰科,,條鰭魚綱,鯰形目,鬍鯰科,,,
+鰕虎科,,條鰭魚綱,鰕虎目,鰕虎科,,,
+尖吻鱸科,,條鰭魚綱,鰺形目,尖吻鱸科,,,
+牙鮃科,,條鰭魚綱,鰺形目,牙鮃科,,,
+舌鰨科,,條鰭魚綱,鰺形目,舌鰨科,,,
+鰺科,,條鰭魚綱,鰺形目,鰺科,,,
+鰤屬,,條鰭魚綱,鰺形目,鰺科,鰤屬,,
+鰻形目,,條鰭魚綱,鰻形目,,,,
+牛尾魚科,,條鰭魚綱,鱸形目,牛尾魚科,,,
+鮨科,,條鰭魚綱,鱸形目,鮨科,,,
+鸚哥魚屬,,條鰭魚綱,鱸形目,鸚哥魚科,鸚哥魚屬,,
+鶴鱵科,,條鰭魚綱,鶴鱵目,鶴鱵科,,,
+軟骨魚綱,軟骨魚,軟骨魚綱,,,,,
+鯊魚,shark;鯊,軟骨魚綱,,,,,只確認到軟骨魚綱
+真鯊科,,軟骨魚綱,真鯊目,真鯊科,,,
+真鯊屬,,軟骨魚綱,真鯊目,真鯊科,真鯊屬,,
+砂錐齒鯊科,,軟骨魚綱,鯖鯊目,砂錐齒鯊科,,,
+鼠鯊科,,軟骨魚綱,鯖鯊目,鼠鯊科,,,
+食人鯊屬,,軟骨魚綱,鯖鯊目,鼠鯊科,食人鯊屬,,
+鯖鯊屬,,軟骨魚綱,鯖鯊目,鼠鯊科,鯖鯊屬,,
+魟科,,軟骨魚綱,鱝目,魟科,,,
+軟甲綱,,軟甲綱,,,,,
+十足目,,軟甲綱,十足目,,,,
+海膽綱,,海膽綱,,,,,
+雙殼綱,斧足綱;bivalvia,雙殼綱,,,,,
+腹足綱,gastropoda,腹足綱,,,,,
+`;
   const REGION_ORDER = ["顱部", "軀幹", "近端多肉骨骼", "遠端少肉骨骼", "其他"];
 
   const DEFAULT_SIDES = `原始寫法,歸入
@@ -215,7 +327,7 @@ N/A,-
 NA,-
 n/a,-
 `;
-  function makeConfig(elementsCSV, aliasesCSV, sidesCSV) {
+  function makeConfig(elementsCSV, aliasesCSV, sidesCSV, taxaCSV) {
     const et = parseCSV(elementsCSV || DEFAULT_ELEMENTS).rows;
     const al = parseCSV(aliasesCSV || DEFAULT_ALIASES).rows;
     const idx = {}, info = {};
@@ -230,7 +342,7 @@ n/a,-
     const sideMap = {};
     for (const r of parseCSV(DEFAULT_SIDES).rows.concat(sidesCSV ? parseCSV(sidesCSV).rows : [])) sideMap[String(r.原始寫法).trim().toUpperCase()] = r.歸入;
     return {
-      elements: et, aliases: al, idx, info, sideMap,
+      elements: et, aliases: al, idx, info, sideMap, taxa: makeTaxa(taxaCSV),
       ruminants: new Set(al.filter((r) => String(r.反芻類).toUpperCase() === "Y").map((r) => r.資料名稱)),
     };
   }
@@ -288,7 +400,8 @@ n/a,-
 
   // ---------------------------------------------------------------- 物種對照
   const SIZE_PAT = /sze|size/i;
-  const NON_FAUNA = new Set(["陶", "石", "pottery", "stone"]);
+  const NOT_ANIMAL = "非動物遺留";
+  const NON_FAUNA = new Set(["陶", "石", "pottery", "stone", NOT_ANIMAL]);
   const NON_TAXON = /sze|size|^un$|^unknown$|^不明$|^indet/i;
   const IDENT_EXCL = /sze|size|^UN$|^unknown$|^不明$|^indet/i;
 
@@ -354,14 +467,88 @@ n/a,-
     return g ? g.name : null;
   }
 
+  // ---------------------------------------------------------------- 分類（由辨識結果往回填）
+  const UNKNOWN_NAME = /^(|-|—|不明|未知|un|unid|unknown|indet\.?|n\/?a)$/i;
+  const knownName = (v) => !UNKNOWN_NAME.test(String(v ?? "").trim());
+  const taxKey = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  /** 名稱 → {name: 辨識結果, lv: [綱, 目, 科, 屬, 種]} */
+  function makeTaxa(csv) {
+    const idx = new Map();
+    const list = [csv, DEFAULT_TAXA].filter(Boolean).flatMap((t) => parseCSV(t).rows)
+      .map((r) => ({ name: r.辨識結果, raws: [r.辨識結果, ...String(r.原始寫法 || "").split(";")], lv: RANKS.map((c) => (knownName(r[c]) ? r[c] : "")) }))
+      .filter((e) => e.name);
+    for (const e of list) for (const x of e.raws) if (x.trim() && !idx.has(taxKey(x))) idx.set(taxKey(x), e);
+    // 上層名稱本身也能查：鹿科 → 偶蹄目、哺乳綱
+    for (const e of list) e.lv.forEach((v, i) => { if (v && !idx.has(taxKey(v))) idx.set(taxKey(v), { name: v, lv: e.lv.map((x, j) => (j <= i ? x : "")) }); });
+    return idx;
+  }
+  function lookupTaxon(cfg, name) {
+    if (!knownName(name)) return null;
+    const s = String(name).trim();
+    const hit = cfg.taxa.get(taxKey(s)) || cfg.taxa.get(taxKey(s.replace(/[*?？]+$/, "")));
+    if (hit) return hit;
+    if (NON_FAUNA.has(s.toLowerCase())) return { name: s, lv: RANKS.map(() => NOT_ANIMAL) };
+    // 體型分級：名稱註明綱別時用該綱，否則為哺乳綱
+    if (SIZE_PAT.test(s)) return { name: s, lv: [(/[\u4e00-\u9fff]+?綱/.exec(s) || ["哺乳綱"])[0], "", "", "", ""] };
+    return null;
+  }
+  /** 填入綱、目、科、屬、種、辨識結果。清單已有的值不變；空白或「不明」的上層由最細的已知分類往回填，
+   *  比辨識結果更細的階層才是「不明」。回傳對照表中查不到的名稱 [{name, n}] */
+  function fillTaxa(rows, cfg) {
+    const cache = new Map(), miss = new Map();
+    const rankOf = (v) => RANKS.indexOf(String(v).trim().slice(-1));
+    for (const r of rows) {
+      const key = [...RANKS, "物種", "辨識結果"].map((c) => r[c] ?? "").join("\u0001");
+      let o = cache.get(key);
+      if (!o) {
+        // 放錯階層的值（例如科欄填「偶蹄目」）視為未填
+        const own = RANKS.map((c, i) => { const v = String(r[c] ?? "").trim(); const k = rankOf(v); return knownName(v) && !(k >= 0 && k < 4 && k !== i) ? v : ""; });
+        const lv = [...own];
+        const name = String(r.物種 ?? "").trim(), hit = lookupTaxon(cfg, name);
+        const finest = [...own].reverse().find(Boolean) || "";
+        for (const t of [hit, lookupTaxon(cfg, finest)]) {
+          // 和清單已有的分類不一致時，以清單為準，不混用
+          if (!t || t.lv.some((v, i) => v && lv[i] && v !== lv[i])) continue;
+          t.lv.forEach((v, i) => { if (v && !lv[i]) lv[i] = v; });
+        }
+        const lowest = [...lv].reverse().find(Boolean) || "";
+        const given = knownName(r.辨識結果) ? String(r.辨識結果).trim() : "";
+        const result = given || (knownName(name) ? (hit && !finest ? hit.name : name) : lowest) || "不明";
+        o = { lv: lv.map((v) => v || "不明"), result, miss: knownName(name) && !hit && !own.includes(name) && !finest ? name : "" };
+        cache.set(key, o);
+      }
+      RANKS.forEach((c, i) => { r[c] = o.lv[i]; });
+      r.辨識結果 = o.result;
+      if (o.miss) miss.set(o.miss, (miss.get(o.miss) || 0) + 1);
+    }
+    return [...miss].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n);
+  }
+
   // ---------------------------------------------------------------- 準備資料
+  /** 一顆牙一列的牙齒專用清單：有上下顎欄，且同一流水號分成多列、各記一個齒位。
+   *  （顎骨標本一列記多個齒位「P4 M1 M2」的清單不算，那一列仍是一件顎骨） */
+  const SINGLE_TOOTH = /^d?(?:[ICPM]\d|C)$/i;
+  const toothOfRow = (r) => { const p = splitPos(r.齒位).pos; return SINGLE_TOOTH.test(p) ? p : ""; };
+  function isPerToothList(rows) {
+    if (!rows.some((r) => r.上下顎)) return false;
+    const first = new Map();
+    for (const r of rows) {
+      const p = toothOfRow(r); if (!p || !r.流水號) continue;
+      if (!first.has(r.流水號)) first.set(r.流水號, p);
+      else if (first.get(r.流水號) !== p) return true;
+    }
+    return false;
+  }
+
   /** 為每列加上計算欄位；log 收集警示 */
   function prepare(rows, cfg, groups) {
     const log = [];
     const map = new Map(); const ord = new Map(); const inc = new Map();
     for (const g of groups) for (const x of g.raws) { map.set(x.raw, g.name); ord.set(g.name, g.order); inc.set(g.name, g.include); }
+    const perTooth = isPerToothList(rows);
     for (const r of rows) {
       const q = qtyOf(r.數量);
+      r._tooth = perTooth && !!toothOfRow(r);   // 這一列是牙齒，不是顎骨標本（不列入 MNI）
       if (q === null) log.push({ 類型: "數量非數字", 流水號: r.流水號, 原表列號: r._列號, 內容: `「${r.數量}」視為 1` });
       r._qty = q ?? 1;
       r._sp = map.get(r.物種) ?? r.物種;
@@ -374,6 +561,42 @@ n/a,-
     }
     return log;
   }
+
+  /** 長表的一列在原始清單中對應的列：流水號相同；流水號重複時，再用物種與出土脈絡分辨 */
+  const LONG_CTX = ["物種", "發掘區", "坑號", "大區", "小區", "層位", "現象號"];
+  function rowsOfLong(byId, x) {
+    let c = byId.get(x.流水號) || [];
+    for (const k of LONG_CTX) {
+      if (c.length < 2) break;
+      const m = c.filter((r) => String(r[k] ?? "") === String(x[k] ?? ""));
+      if (m.length) c = m;
+    }
+    return c;
+  }
+  /** 把清單的篩選套用到長表：只留下對應到 view（篩選後的列）的長表列。沒有篩選時原樣傳回。
+      回傳 {longs, total, kept, orphan}；orphan＝流水號不在清單中、無法判斷是否符合篩選的列（有篩選時不採用） */
+  function filterLongs(longs, view, rows) {
+    const total = sum(Object.values(longs), (t) => t.length);
+    if (view.length === rows.length) return { longs, total, kept: total, orphan: 0 };
+    const byId = groupBy(rows, (r) => r.流水號), inView = new Set(view);
+    const out = {}; let kept = 0, orphan = 0;
+    for (const [bone, t] of Object.entries(longs)) {
+      out[bone] = t.filter((x) => {
+        const c = rowsOfLong(byId, x);
+        if (!c.length) orphan += 1;
+        return c.some((r) => inView.has(r));
+      });
+      kept += out[bone].length;
+    }
+    return { longs: out, total, kept, orphan };
+  }
+
+  /** 名稱提醒：清單寫法的意思有疑義的物種（依原始寫法，不分大小寫） */
+  const SPECIES_NOTES = {
+    cervus: "「cervus」的中文名沿用「梅花鹿」，但清單中的 cervus 可能是指鹿科（Cervidae），鑑定只到鹿科，不能直接當作確定的梅花鹿。",
+  };
+  /** 傳回這些原始寫法需要的提醒（不重複） */
+  const speciesNotes = (raws) => uniq(raws.map((x) => SPECIES_NOTES[String(x ?? "").trim().toLowerCase()]).filter(Boolean));
 
   const spOrderMap = (groups) => new Map(groups.map((g) => [g.name, g.order]));
 
@@ -467,7 +690,7 @@ n/a,-
     const ord = spOrderMap(groups);
     const base = rows.filter((r) => r._spInclude && !NON_TAXON.test(r._sp));
     const skipped = uniq(rows.filter((r) => r._spInclude && NON_TAXON.test(r._sp)).map((r) => r._sp));
-    const lr = base.filter((r) => r._side === "L" || r._side === "R");
+    const lr = base.filter((r) => !r._tooth && (r._side === "L" || r._side === "R"));   // 牙齒不列入 MNI
     const species = uniq(base.map((r) => r._sp)).sort((a, b) => (ord.get(a) ?? 9999) - (ord.get(b) ?? 9999));
     const detail = {}, summ = [];
     for (const sp of species) {
@@ -510,7 +733,7 @@ n/a,-
     }
     const ts = sum(summ, (x) => x.側別MNI), tz = sum(summ, (x) => x.區位MNI);
     summ.forEach((x) => { x.側別百分比 = ts ? x.側別MNI / ts : 0; x.區位百分比 = tz ? x.區位MNI / tz : 0; });
-    return { species: summ, detail, skipped, totalSide: ts, totalZone: tz };
+    return { species: summ, detail, skipped, totalSide: ts, totalZone: tz, toothRows: base.filter((r) => r._tooth).length };
   }
 
   // ---------------------------------------------------------------- 骨骼部位
@@ -963,12 +1186,14 @@ n/a,-
   const MOLAR_ITEMS = { M1: ["GL", "WA", "WP", "B"], M2: ["GL", "WA", "WP", "B"], M3: ["GL", "WA", "WM", "WP", "B"] };
   const ALL_MI = ["GL", "WA", "WM", "WP", "B"];
   const WIDTHS = ["WA", "WM", "WP"];
-  const B_MARK = /[(（]\s*B\s*[)）]\s*$/i;   // 例：WA 欄寫「8.03(B)」＝這是 B，不是 WA
+  const B_MARK = /[(（]\s*B\s*[)）]\s*$|^\s*B\s*[:：\/=]?\s*\d/i;   // 例：WA 欄寫「8.03(B)」「B: 15.03」＝這是 B，不是 WA
 
-  /** 最大寬 B：有原始 B 用原始 B；否則取 WA、WM、WP 中最大者（M1、M2 沒有 WM）。只有一個寬度測量值時來源加 * */
+  // 換算 B 時比較的寬度：M1、M2 比 WA 與 WP；M3 的 WP 一定最小，只比 WA 與 WM
+  const B_FROM = { M1: ["WA", "WP"], M2: ["WA", "WP"], M3: ["WA", "WM"] };
+  /** 最大寬 B：有原始 B 用原始 B；否則取 B_FROM 中較大者。可比較的寬度只有一個時來源加 * */
   function deriveB(rec) {
     if (rec.B !== null && rec.B !== undefined) { rec.B來源 = "B"; return; }
-    const have = WIDTHS.filter((it) => rec[it] !== null && rec[it] !== undefined && !isNaN(rec[it]));
+    const have = (B_FROM[rec.齒位] || WIDTHS).filter((it) => rec[it] !== null && rec[it] !== undefined && !isNaN(rec[it]));
     if (!have.length) { rec.B = null; rec.B來源 = ""; return; }
     let best = have[0];
     for (const it of have) if (rec[it] > rec[best]) best = it;
@@ -981,11 +1206,13 @@ n/a,-
     const conv = d.filter((r) => r.B來源 && r.B來源 !== "B");
     const orig = d.length - conv.length;
     const notes = [];
-    if (conv.length) notes.push("最大寬測量值(B)取自前端最大寬(WA)與後端最大寬(WP)中較大的測量值。");
-    const wm = conv.filter((r) => r.B來源.startsWith("WM"));
+    const m3 = conv.filter((r) => r.齒位 === "M3");
+    if (conv.length > m3.length) notes.push("最大寬測量值(B)取自前端最大寬(WA)與後端最大寬(WP)中較大的測量值。");
+    if (m3.length) notes.push(`${conv.length > m3.length ? "M3 的" : ""}最大寬測量值(B)取自前端最大寬(WA)與中段最大寬(WM)中較大的測量值。`);
+    const wm = m3.filter((r) => r.B來源 === "WM");
     if (wm.length) notes.push(`其中 ${wm.length} 件 M3 的中段最大寬(WM)大於 WA，B 取自 WM。`);
     const one = conv.filter((r) => r.B來源.endsWith("*"));
-    if (one.length) notes.push(`${one.length} 件只有單一寬度測量值（表中標 *），B 即為該值。`);
+    if (one.length) notes.push(`${one.length} 件只有一個可比較的寬度測量值（表中標 *），B 即為該值。`);
     if (conv.length && orig) notes.push(`另有 ${orig} 件為原始記錄的 B 值。`);
     return notes;
   }
@@ -1012,7 +1239,7 @@ n/a,-
           let [v, note] = cleanVal(r[it + suf]);
           if (v !== null && it !== "B" && B_MARK.test(String(r[it + suf]))) {
             if (rec.B === null || rec.B === undefined) rec.B = v;
-            rec.檢查.push(`${it} 欄「${String(r[it + suf]).trim()}」標註 (B)，視為原始 B`);
+            rec.檢查.push(`${it} 欄「${String(r[it + suf]).trim()}」標註為 B，視為原始 B`);
             v = null; note = "";
           }
           if (it === "B" && v === null && rec.B !== undefined && rec.B !== null) { v = rec.B; }
@@ -1030,7 +1257,7 @@ n/a,-
     const have = new Map(recs.map((r) => [r.流水號 + "|" + r.齒位, r]));
     const other = [];
     const ctx = new Map(); for (const r of rows) if (!ctx.has(r.流水號)) ctx.set(r.流水號, r);
-    for (const bone of ["tooth", "mandible", "maxilla"]) {
+    for (const bone of ["tooth", "mandible", "maxilla", "cranium"]) {   // cranium（上顎牙）只用於測量，不用於年齡
       const t = longs[bone];
       if (!t || !t.length) continue;
       const rs = t.filter((r) => r.測量項目);
@@ -1047,7 +1274,10 @@ n/a,-
         if (oth.length && (pos in MOLAR_ITEMS || pos === "" || pos.includes("/") || pos.includes("?")))
           other.push({ ...base, 測量: oth.map(([k, v]) => `${k}=${v}`).join("、") });
         if (!Object.keys(std).length) continue;
-        const k = r0.流水號 + "|" + pos;
+        let k = r0.流水號 + "|" + pos;
+        // 同一標本左右兩側（或上下顎）都有同一齒位：是不同的牙，分開記錄
+        const d0 = have.get(k), diff = (a, b) => a && b && a !== b;
+        if (d0 && d0.來源.startsWith("長表") && (diff(d0.側別, base.側別) || diff(d0.上下顎, base.上下顎))) k += `|${base.上下顎}${base.側別}`;
         if (have.has(k)) {
           const ex = have.get(k); const filled = [];
           for (const [it, v] of Object.entries(std)) {
@@ -1058,7 +1288,7 @@ n/a,-
           if (filled.length) { ex.檢查.push("由長表補入：" + filled.join("、")); ex.來源 = "原表齒位欄＋長表"; }
           continue;
         }
-        const rec = { ...base, 檢查: [] };
+        const rec = { ...base, _key: k, 檢查: [] };
         ALL_MI.forEach((it) => (rec[it] = it in std && !isNaN(std[it]) ? std[it] : null));
         recs.push(rec); have.set(k, rec);
       }
@@ -1088,10 +1318,10 @@ n/a,-
 
   return {
     parseCSV, fromMatrix, taxOf, FIELDS, TAXON_LEVELS, detectFields, applyFields, isKnownElement, lookupElement, toCSV, groupBy, sum, uniq, qtyOf, makeConfig, normalizeElement, elementInfo, normalizeSide, zonesOf,
-    defaultSpeciesGroups, groupsFromCSV, groupsToCSV, resolveSpecies, prepare, fauna, mni, mniDefault, chromatic,
+    defaultSpeciesGroups, groupsFromCSV, groupsToCSV, resolveSpecies, lookupTaxon, fillTaxa, prepare, filterLongs, speciesNotes, fauna, mni, mniDefault, chromatic,
     elements, sex, age, marks, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
     LEMOINE, SYSTEMS, defaultWearScore, scoresOf, toothClasses, lemoineAssign, lemoineSummary, ownSystem,
-    MAIN_TEETH, MARK_ITEMS, MOLAR_ITEMS, ALL_MI, SEX_ROWS, REGION_ORDER, NON_TAXON, DEFAULT_ELEMENTS, DEFAULT_ALIASES,
+    MAIN_TEETH, MARK_ITEMS, MOLAR_ITEMS, ALL_MI, SEX_ROWS, REGION_ORDER, NON_TAXON, RANKS, DEFAULT_ELEMENTS, DEFAULT_ALIASES, DEFAULT_TAXA,
   };
 })();
 if (typeof module !== "undefined") module.exports = Core;

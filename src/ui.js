@@ -2,7 +2,7 @@
 // 介面
 // ============================================================================
 "use strict";
-const APP_VERSION = "1.2.0（2026-11-30）";
+const APP_VERSION = "1.3.1（2026-12-29）";
 const $ = (id) => document.getElementById(id);
 const escH = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function h(tag, attrs = {}, ...kids) {
@@ -279,7 +279,7 @@ function unknownDialog() {
       for (const sel of body.querySelectorAll("select[data-side]")) sideRows.push({ 原始寫法: sel.dataset.side, 歸入: sel.value });
       S.sideExtra = Object.fromEntries(sideRows.map((x) => [x.原始寫法, x.歸入]));
       S.sidesCSV = Core.toCSV(["原始寫法", "歸入"], sideRows).replace(/^﻿/, "");
-      S.cfg = Core.makeConfig(S.elementsCSV, S.aliasesCSV, S.sidesCSV);
+      S.cfg = Core.makeConfig(S.elementsCSV, S.aliasesCSV, S.sidesCSV, S.taxaCSV);
       const msgs = [];
       LS.set("za:config:elements", S.elementsCSV); LS.set("za:config:sides", S.sidesCSV);
       if (!(S.fs.writable && S.site !== "")) { toast("對照已存在這台裝置的瀏覽器中"); dlg.close(); resolve(true); return; }
@@ -300,7 +300,7 @@ async function loadSite(site, csvName, sheet = null) {
   S.site = site; S.csvName = csvName; S.sheet = sheet; S.longCache = {}; S.dirty = false;
   $("loadStatus").textContent = "讀取中…";
   const parsed = await readTable(site, csvName, sheet);
-  S.header = parsed.header; S.rows = parsed.rows;
+  S.header = S.srcHeader = parsed.header; S.rows = parsed.rows;
   // 欄位對照
   const fmText = await fs.readText(resultsPath("欄位對照.csv"));
   let saved = {}; if (fmText) for (const x of Core.parseCSV(fmText).rows) saved[x.標準欄位] = x.原始欄位;
@@ -323,7 +323,12 @@ async function loadSite(site, csvName, sheet = null) {
   S.aliasesCSV = (site !== "" ? await fs.readText("程式/設定/物種別名.csv") : null) || LS.get("za:config:aliases");
   S.sidesCSV = (site !== "" ? await fs.readText("程式/設定/側別對照.csv") : null) || LS.get("za:config:sides");
   S.sideExtra = {}; if (S.sidesCSV) for (const x of Core.parseCSV(S.sidesCSV).rows) S.sideExtra[x.原始寫法] = x.歸入;
-  S.cfg = Core.makeConfig(S.elementsCSV, S.aliasesCSV, S.sidesCSV);
+  S.taxaCSV = (site !== "" ? await fs.readText("程式/設定/物種分類.csv") : null);
+  S.cfg = Core.makeConfig(S.elementsCSV, S.aliasesCSV, S.sidesCSV, S.taxaCSV);
+  // 分類：由辨識結果往回填綱、目、科、屬、種；清單沒有的欄位也可用於篩選與分組
+  S.hasRanks = Core.RANKS.some((c) => fmap[c]);
+  S.taxaMissing = Core.fillTaxa(S.rows, S.cfg);
+  S.header = parsed.header.concat([...Core.RANKS, "辨識結果"].filter((c) => !fmap[c] && !parsed.header.includes(c)));
   const lsSaved = !fs.writable ? LS.get(LS.key()) : null;
   const smText = (await fs.readText(resultsPath("物種對照表.csv"))) || (lsSaved && lsSaved.groupsCSV) || null;
   const r = Core.defaultSpeciesGroups(S.rows, smText ? Core.groupsFromCSV(smText) : null);
@@ -363,7 +368,7 @@ async function loadSite(site, csvName, sheet = null) {
   if (mapped.length) msgs.push("欄位：" + mapped.join("、"));
   msgs.push(smText ? "已讀入物種對照表" : "物種對照表：自動產生（大小寫合併）");
   if (r.added.length && smText) msgs.push(`新物種名稱 ${r.added.length} 個已補入`);
-  const loose = ls.filter((x) => x.kind === "file" && /_長表_(mandible|tooth|maxilla)\.csv$/i.test(x.name)).length;
+  const loose = ls.filter((x) => x.kind === "file" && /_長表_(mandible|tooth|maxilla|cranium)\.csv$/i.test(x.name)).length;
   msgs.push(S.parsedDir ? `長表：${escH(S.parsedDir)}` : loose ? `長表：直接選取的 ${loose} 個檔案` : "無測量值解析輸出（年齡、臼齒只用原表齒位欄）");
   $("loadStatus").innerHTML = msgs.join("　·　");
   renderLoadTools();
@@ -376,7 +381,7 @@ function renderLoadTools() {
   const box = $("loadTools"); box.innerHTML = ""; box.style.display = "flex";
   box.append(
     h("button", { class: "mini", onclick: async () => {
-      const m = await fieldDialog(S.header, S.rows, S.fieldMap); if (!m) return;
+      const m = await fieldDialog(S.srcHeader, S.rows, S.fieldMap); if (!m) return;
       await saveFile("欄位對照.csv", Core.toCSV(["標準欄位", "原始欄位"], Object.entries(m).map(([k, v]) => ({ 標準欄位: k, 原始欄位: v }))), "欄位對照.csv");
       S.skipUnknownDlg = false; await loadSite(S.site, S.csvName, S.sheet);
     } }, "欄位對照…"),
@@ -673,7 +678,7 @@ function speciesOptions() {
 }
 function speciesSelect(tab, def) {
   const u = ui(tab); const opts = speciesOptions();
-  if (!u.sp || !opts.includes(u.sp)) u.sp = Core.resolveSpecies(S.cfg, S.groups, def) || opts[0];
+  if (!u.sp || !opts.includes(u.sp)) { const d = Core.resolveSpecies(S.cfg, S.groups, def); u.sp = opts.includes(d) ? d : opts[0]; }   // 只選篩選後仍有資料的物種
   return h("span", { class: "ctl" }, "物種 ", h("select", { onchange: (e) => { u.sp = e.target.value; markDirty(); renderTab(); } },
     opts.map((n) => { const zh = S.cfg.aliases.find((a) => a.資料名稱 === n); return h("option", { value: n, selected: n === u.sp }, zh && zh.中文名 !== n ? `${n}（${zh.中文名}）` : n); })));
 }
@@ -695,12 +700,44 @@ function buildTabs() {
   for (const [id, label] of TABS) $("tabs").append(h("button", { class: id === S.tab ? "on" : "", onclick: () => { S.tab = id; buildTabs(); renderTab(); } }, label));
 }
 async function renderTab() {
-  const body = $("tabBody");
+  // 每次重繪用新的容器：讀長表的分頁較慢，等它畫完時若已切換分頁或改了篩選，舊結果不會蓋過新的
+  const tab = S.tab, head = h("div"), body = h("div");
   const scroll = window.scrollY;
-  body.innerHTML = "";
-  const fn = RENDER[S.tab];
-  try { await fn(body); } catch (e) { console.error(e); body.append(h("div", { class: "notice" }, "發生錯誤：" + e.message)); }
+  $("tabBody").replaceChildren(head, body);
+  if (tab !== "help") {
+    const fb = filterBanner(); if (fb) head.append(fb);
+    const none = !S.view.length ? "目前的篩選條件下沒有任何紀錄，請調整左側「資料篩選」。"
+      : SP_TABS.includes(tab) && !speciesOptions().length ? "目前的篩選條件下沒有可分析的物種（只有 UN／不明或體型分級），請調整左側「資料篩選」。" : "";
+    if (none) { body.append(h("div", { class: "notice" }, none)); return; }
+  }
+  try { await RENDER[tab](body); } catch (e) { console.error(e); body.append(h("div", { class: "notice" }, "發生錯誤：" + e.message)); }
+  if (!body.isConnected) return;
+  for (const t of nameNotes(tab)) head.append(h("div", { class: "notice" }, "提醒：" + t));
   window.scrollTo(0, scroll);
+}
+const SP_TABS = ["elements", "sex", "age", "marks", "molars"];   // 一次看一個物種的分頁
+/** 分頁上方的篩選說明：列出目前套用的條件，收合左欄時也看得到 */
+function filterBanner() {
+  if (S.view.length === S.rows.length) return null;
+  const parts = S.settings.filterCols.filter((c) => (S.settings.filters[c] || []).length).map((c) => {
+    const ex = new Set(S.settings.filters[c]), all = Core.uniq(S.rows.map((r) => r[c] ?? "")).sort((a, b) => String(a).localeCompare(String(b), "zh-Hant"));
+    const on = all.filter((v) => !ex.has(v)), off = all.filter((v) => ex.has(v));
+    if (!off.length) return null;
+    const list = (vs) => vs.slice(0, 8).map((v) => v || "（空白）").join("、") + (vs.length > 8 ? ` 等 ${vs.length} 項` : "");
+    return on.length <= off.length ? `${c}＝${on.length ? list(on) : "（全部取消）"}` : `${c} 排除 ${list(off)}`;
+  }).filter(Boolean);
+  return h("div", { class: "filterbar" }, h("b", {}, "已套用篩選："), parts.join("；"), `（${S.view.length.toLocaleString()} / ${S.rows.length.toLocaleString()} 筆）`);
+}
+/** 目前分頁用到的物種中，名稱需要提醒者 */
+function nameNotes(tab) {
+  if (tab === "help" || (tab === "fauna" && ui("fauna").level !== "物種")) return [];
+  const rows = SP_TABS.includes(tab) ? S.view.filter((r) => r._sp === ui(tab).sp) : S.view;
+  return Core.speciesNotes(Core.uniq(rows.map((r) => r.物種)));
+}
+/** 長表套用篩選後的說明（年齡、臼齒） */
+function longNote(lf) {
+  if (!lf.total || S.view.length === S.rows.length) return null;
+  return h("div", { class: "muted" }, `長表也已套用篩選：使用 ${lf.kept} / ${lf.total} 列（依流水號對應到清單）。` + (lf.orphan ? `另有 ${lf.orphan} 列的流水號不在清單中，無法判斷是否符合篩選，未採用。` : ""));
 }
 const RENDER = {};
 
@@ -737,7 +774,7 @@ RENDER.fauna = (body) => {
       [h("option", { value: "" }, "（請選擇）"), ...scopeVals.map(([v, n]) => h("option", { value: v, selected: v === u.scopeVal }, `${v || "（空白）"}（${n}）`))]) : null,
     higher.length ? h("span", { class: "ctl" }, "表格加列 ", higher.map((c) => h("label", {}, h("input", { type: "checkbox", checked: u.taxCols.includes(c), onchange: (e) => {
       u.taxCols = higher.filter((x) => (x === c ? e.target.checked : u.taxCols.includes(x))); markDirty(); renderTab(); } }), " " + c))) : null,
-    h("span", { class: "muted" }, levels.length > 1 ? "例如：計算欄位＝物種、範圍＝綱：鳥綱，只看鳥類各物種；或計算欄位＝科。「表格加列」只是說明欄，不會重複計算件數。" : "清單中沒有綱／目／科／屬欄位，只能以物種計算。"));
+    h("span", { class: "muted" }, "「物種」是清單的寫法（依物種設定合併）；「辨識結果」是最細的辨識結果，上層分類由它往回填。例如：計算欄位＝物種、範圍＝綱：鳥綱，只看鳥類各物種。「表格加列」只是說明欄，不會重複計算件數。「範圍」只影響本頁；要套用到所有分頁，請用左側「資料篩選」。"));
 
   // --- 名稱設定清單（合併、排序、納入）
   const groups = [...G].sort((a, b) => a.order - b.order);
@@ -795,9 +832,9 @@ RENDER.fauna = (body) => {
     } }, "依 NISP 排序"),
     h("button", { class: "mini", onclick: () => { if (!confirm(`「${lvl}」的合併、順序、納入設定都會回到自動預設（大小寫合併）。確定？`)) return; setG(Core.defaultSpeciesGroups(S.rows, null, lvl).groups); changed(); } }, "重設為預設"));
   // 依分類排序：綱 → 目 → 科 → 屬 → NISP
-  if (higher.length) tools.append(h("button", { class: "mini", title: `依 ${higher.join("、")} 排序，同一類內依 NISP`, onclick: () => {
+  if (higher.length) tools.append(h("button", { class: "mini", title: "依綱、目、科、屬排序，同一類內依 NISP", onclick: () => {
     const byKey = Core.groupBy(S.rows, (r) => (lvl === "物種" ? r._sp : r[lvl] ?? ""));
-    const key = (g) => higher.map((c) => { const v = Core.taxOf(byKey.get(g.name) || [], c).split("／")[0]; return !v || Core.NON_TAXON.test(v) ? "\uffff" : v; });
+    const key = (g) => higher.filter((c) => c !== "種" && c !== "辨識結果").map((c) => { const v = Core.taxOf(byKey.get(g.name) || [], c).split("／")[0]; return !v || Core.NON_TAXON.test(v) ? "\uffff" : v; });
     const nt = (n) => (Core.NON_TAXON.test(n) ? 1 : 0);
     renumber([...G].sort((a, b) => nt(a.name) - nt(b.name) || key(a).join("\u0001").localeCompare(key(b).join("\u0001"), "zh-Hant") || (allNisp.get(b.name) || 0) - (allNisp.get(a.name) || 0)));
     changed();
@@ -824,8 +861,25 @@ RENDER.fauna = (body) => {
     return { type, categories: t.map((x) => x.物種), series: [{ name: u.value, values: t.map((x) => x[u.value]) }], valueFormat: u.value === "NISP" ? "int" : pct ? "pct" : "num",
       title: `遺址${lvl}相${scopeTxt}`, yLabel: u.value === "重量" ? "重量 (g)" : u.value };
   }, { types: ["bar", "hbar"] });
-  body.append(card(null, top), h("div", { class: "split" }, left, card(null, tbl, logBox())), card("圖表", chartOpts, ch));
+  body.append(card(null, top, taxaBox(u)), h("div", { class: "split" }, left, card(null, tbl, logBox())), card("圖表", chartOpts, ch));
 };
+/** 分類對照：每個物種寫法 → 辨識結果與上層分類（唯讀；在 程式/設定/物種分類.csv 修改） */
+function taxaBox(u) {
+  const m = new Map();
+  for (const r of S.view) {
+    const o = { 物種: r.物種 || "（空白）", 辨識結果: r.辨識結果 }; Core.RANKS.forEach((c) => (o[c] = r[c]));
+    const k = Object.values(o).join("\u0001");
+    if (!m.has(k)) m.set(k, { ...o, 筆數: 0 }); m.get(k).筆數 += 1;
+  }
+  const miss = new Set(S.taxaMissing.map((x) => x.name));
+  const rows = [...m.values()].sort((a, b) => miss.has(b.物種) - miss.has(a.物種) || b.筆數 - a.筆數);
+  const warn = miss.size ? h("div", { class: "notice" }, `有 ${miss.size} 個名稱不在分類對照中，上層分類記為「不明」：${S.taxaMissing.map((x) => `${x.name}（${x.n}）`).join("、")}`) : null;
+  return h("div", {}, warn, h("details", { open: u.taxaOpen ? true : null, ontoggle: (e) => { u.taxaOpen = e.target.open; } },
+    h("summary", {}, `分類對照（物種寫法 → 辨識結果 → 綱、目、科、屬、種；${rows.length} 種）`),
+    h("div", { class: "muted", style: { margin: "6px 0" } }, "上層分類由最細的辨識結果往回填，只有比辨識結果更細的階層才是「不明」。" + (S.hasRanks ? "清單已有的分類以清單為準，只補空白或「不明」的上層。" : "") + "要修改或新增名稱，請編輯 程式/設定/物種分類.csv 後重新載入。"),
+    makeTable([{ k: "物種" }, { k: "辨識結果" }, ...Core.RANKS.map((k) => ({ k })), { k: "筆數", f: "int" }], rows,
+      { name: `${S.site}_分類對照`, maxHeight: "360px", rowClass: (r) => (miss.has(r.物種) ? "warn" : "") })));
+}
 
 // ===== MNI =====
 RENDER.mni = (body) => {
@@ -878,7 +932,8 @@ RENDER.mni = (body) => {
     let t = res.species; if (u.hidePresence) t = t.filter((x) => !/以出現計/.test(x.側別依據));
     return { type, categories: t.map((x) => x.物種), series: u.series.map((k) => ({ name: k, values: t.map((x) => x[k]) })), valueFormat: "int" };
   }, { types: ["bar", "hbar"], defaults: { title: "MNI", yLabel: "MNI" } });
-  body.append(card(null, sumTbl), detCard, card("圖表", chartOpts, ch));
+  const toothNote = res.toothRows ? h("div", { class: "muted", style: { marginTop: "6px" } }, `這份清單是一顆牙一列，牙齒不列入 MNI（${res.toothRows} 列）。只有牙齒的物種以出現計 1。`) : null;
+  body.append(card(null, sumTbl, toothNote), detCard, card("圖表", chartOpts, ch));
 };
 
 // ===== 骨骼部位 =====
@@ -971,7 +1026,7 @@ RENDER.sex = (body) => {
 // ===== 年齡 =====
 async function longsFor(sp) {
   if (S.longCache[sp]) return S.longCache[sp];
-  const longs = { mandible: [], tooth: [], maxilla: [] };
+  const longs = { mandible: [], tooth: [], maxilla: [], cranium: [] };   // cranium 只用於臼齒測量
   if (S.parsedDir && S.folderIndex) {
     const g = S.groups.find((x) => x.name === sp);
     const raws = new Set(g ? g.raws.map((x) => x.raw) : [sp]);
@@ -990,7 +1045,7 @@ async function longsFor(sp) {
     const g = S.groups.find((x) => x.name === sp);
     const names = new Set([sp, ...(g ? g.raws.map((x) => x.raw) : [])].map((x) => String(x).toLowerCase().replace(/[\\/:*?"<>| ]+/g, "_")));
     for (const f of ((await S.fs.list(S.site)) || []).filter((x) => x.kind === "file")) {
-      const m = /^(.+?)(?:_\d+)?_長表_(mandible|tooth|maxilla)\.csv$/i.exec(f.name);
+      const m = /^(.+?)(?:_\d+)?_長表_(mandible|tooth|maxilla|cranium)\.csv$/i.exec(f.name);
       if (m && names.has(m[1].toLowerCase())) longs[m[2].toLowerCase()].push(...Core.parseCSV(await S.fs.readText(sitePath(f.name))).rows);
     }
   }
@@ -1003,7 +1058,8 @@ RENDER.age = async (body) => {
   body.append(card(null, top, h("div", { class: "muted" }, "讀取長表…")));
   const longs = await longsFor(sp);
   body.innerHTML = "";
-  const res = Core.age(S.view, S.cfg, sp, longs);
+  const lf = Core.filterLongs(longs, S.view, S.rows);   // 長表是整個遺址的資料，要另外套用左側篩選
+  const res = Core.age(S.view, S.cfg, sp, lf.longs);
   const wm = (S.settings.wearMap ||= {});
   const scoreOf = (raw) => (raw in wm ? wm[raw] : Core.defaultWearScore(raw).expr);
   // 記錄者自己的年齡分級（欄位對照中的「年齡分級」）：有資料時才出現「自訂」選項
@@ -1147,7 +1203,7 @@ RENDER.age = async (body) => {
   const miss = res.missing.length ? h("details", {}, h("summary", {}, `可能遺漏：備註看起來有磨耗、但長表與原表齒位欄都沒有的紀錄（${res.missing.length}）`),
     makeTable([{ k: "原表列號" }, { k: "流水號" }, { k: "骨骼" }, { k: "側" }, { k: "備註" }], res.missing, { name: `${S.site}_年齡可能遺漏_${sp}`, maxHeight: "300px" })) : null;
   const note = h("div", { class: "muted" }, `來源：${S.parsedDir ? "mandible／tooth 長表＋" : ""}原表「齒位／萌發階段（stage）」欄；上下顎依「上下顎」欄，沒有時看齒位寫法（上M1、M¹、M₁）與備註、骨骼名稱。年齡組依 Lemoine et al. (2014) Table 3（dP4、P4、M1、M2、M3），年齡估計依 Table 7。`);
-  body.append(card(null, top, note),
+  body.append(card(null, top, note, longNote(lf)),
     h("div", { class: "split" }, card(null, wtbl, wnote), card(null, stbl, snote, xtab)),
     card("存活曲線／死亡率", chartOpts, cmpEditor, survChart, cmpTbl),
     card(null, tbl, miss),
@@ -1192,9 +1248,10 @@ RENDER.molars = async (body) => {
   body.append(card(null, top, h("div", { class: "muted" }, "讀取長表…")));
   const longs = await longsFor(sp);
   body.innerHTML = "";
-  const res = Core.molars(S.view, S.cfg, sp, longs);
+  const lf = Core.filterLongs(longs, S.view, S.rows);
+  const res = Core.molars(S.view, S.cfg, sp, lf.longs);
   const ex = S.settings.molarExclude;
-  const key = (r) => `${r.流水號}|${r.齒位}`;
+  const key = (r) => r._key || `${r.流水號}|${r.齒位}`;
   const isUnsure = (r) => !(r.齒位 in Core.MOLAR_ITEMS) && /M/.test(r.齒位);
   top.append(segs([["M1", "M1"], ["M2", "M2"], ["M3", "M3"], ["unsure", "齒位不確定"]], u.tooth, (v) => { u.tooth = v; markDirty(); renderTab(); }),
     h("span", { class: "ctl" }, "上下顎 ", h("select", { onchange: (e) => { u.jaw = e.target.value; markDirty(); renderTab(); } }, ["全部", "下顎", "上顎", "不明"].map((v) => h("option", { selected: u.jaw === v }, v)))));
@@ -1213,7 +1270,7 @@ RENDER.molars = async (body) => {
   rows, { name: `${S.site}_${sp}_${u.tooth}`, title: `${sp} ${u.tooth === "unsure" ? "齒位不確定" : u.tooth}（${used.length}/${rows.length} 顆採用）`,
     rowClass: (r) => [ex[key(r)] ? "off" : "", r._outlier ? "warn" : ""].join(" ") });
   const bBox = h("div", { class: "muted", style: { marginTop: "6px" } },
-    h("div", {}, "B（最大寬）：清單有 B 欄（或寬度值標註「(B)」）時用原始 B；否則由 WA、WP（M3 另有 WM）中較大者轉換，括號內為來源，例如 13.03 (WP)。只有一個寬度測量值時加 *，例如 12.94 (WA*)。用於和只記錄 B 的早期資料比較。"),
+    h("div", {}, "B（最大寬）：清單有 B 欄（或寬度值標註為 B，例如「8.03(B)」「B: 15.03」）時用原始 B；否則 M1、M2 取 WA、WP 中較大者，M3 取 WA、WM 中較大者（M3 的 WP 一定最小，不列入比較），括號內為來源，例如 13.03 (WP)。可比較的寬度只有一個時加 *，例如 12.94 (WA*)。用於和只記錄 B 的早期資料比較。"),
     h("label", {}, h("input", { type: "checkbox", checked: !!u.bNoSingle, onchange: (e) => { u.bNoSingle = e.target.checked; markDirty(); renderTab(); } }), " B 不採用只有單一寬度測量值者（*）"));
   // 描述統計（不含排除）
   const stats = [];
@@ -1239,7 +1296,7 @@ RENDER.molars = async (body) => {
   }, { types: ["scatter", "hist"], defaults: { fillOpacity: 0.6, strokeWidth: 1, legend: "right" } });
   const other = res.other.length ? h("details", {}, h("summary", {}, `其他測量代號（L、MWA…，未自動對應；${res.other.length}）`),
     makeTable([{ k: "流水號" }, { k: "骨骼" }, { k: "上下顎" }, { k: "側別" }, { k: "齒位" }, { k: "測量" }, { k: "磨耗" }, { k: "來源" }], res.other, { name: `${S.site}_${sp}_其他測量代號`, maxHeight: "260px" })) : null;
-  body.append(card(null, top, h("div", { class: "muted" }, "主要來源為原表兩組「齒位、GL、WA、WP、WM、stage」欄（或欄位對照指定的齒位、萌發階段與測量欄），長表只補缺。橘色＝疑似離群（偏離中位數 25% 以上）；勾「排除」後不進入統計與圖表（儲存設定後保留）。")),
+  body.append(card(null, top, h("div", { class: "muted" }, "主要來源為原表兩組「齒位、GL、WA、WP、WM、stage」欄（或欄位對照指定的齒位、萌發階段與測量欄），長表只補缺。橘色＝疑似離群（偏離中位數 25% 以上）；勾「排除」後不進入統計與圖表（儲存設定後保留）。"), longNote(lf)),
     h("div", { class: "split" }, card(null, tbl, bBox, other), card(null, statTbl)), card("圖表", chartOpts, ch));
 };
 
@@ -1248,11 +1305,12 @@ RENDER.help = (body) => {
   body.append(card("使用說明", h("div", { class: "helptext", html: `
 <ol>
 <li>按「選擇『獸骨資料整理』資料夾」，瀏覽器詢問權限時選「允許編輯」，設定與圖檔才能直接存回資料夾。</li>
-<li>選遺址與清單後按「載入」。左側「資料篩選」可依文化層等欄位排除部分紀錄，所有分頁會立即重算。</li>
+<li>選遺址與清單後按「載入」。左側「資料篩選」可依文化層等欄位排除部分紀錄，所有分頁會立即重算；年齡與臼齒使用的長表也依流水號套用同樣的篩選。分頁上方會列出目前套用的條件。</li>
+<li>物種相可依綱、目、科、屬、種、辨識結果或物種計算。清單只有物種欄時，工具會由最細的辨識結果往回填上層分類（例如 野豬屬 → 豬科、偶蹄目、哺乳綱）；比辨識結果更細的階層記為「不明」。</li>
 <li>各分頁的調整（物種合併與順序、MNI 採計部位、表面痕寫法歸類、性別判定修改、臼齒排除、圖表樣式）按左下「儲存設定到『分析結果』」後才會保存。</li>
 <li>年齡分頁依 Lemoine et al. (2014) 把每列（流水號＋上下顎）判定為 Specific（1–10）、Simplified-A（A–G）、Simplified-B（I–IV）年齡組，並畫存活曲線；磨耗寫法先在左側對照表轉成分數（純數字直接當作 Lemoine 分數）。清單有「年齡分級」欄時，可改選「自訂」使用記錄者自己的分級，並可看兩者的對照表。</li>
 <li>依物種分開記錄、一顆牙一列的清單（例如豬顎骨表），在「欄位對照…」指定上下顎、齒位、萌發階段、年齡分級與 GL、WA、WM、WP、B 欄，就不必從備註判讀。上下顎欄可寫 U／L、上／下、upper／lower；齒位也可寫 上M1、M¹（上顎）、M₁（下顎）。</li>
-<li>臼齒測量的 B（最大寬）：有原始 B 時直接使用；否則取 WA、WP（M3 另含 WM）中較大者，標示來源，例如 13.03 (WP)；只有一個寬度值時加 *，例如 12.94 (WA*)。以 B 繪圖時，圖下自動加註換算方式（可在樣式面板改寫或關閉）。</li>
+<li>臼齒測量的 B（最大寬）：有原始 B 時直接使用；否則 M1、M2 取 WA、WP 中較大者，M3 取 WA、WM 中較大者，標示來源，例如 13.03 (WP)；可比較的寬度只有一個時加 *，例如 12.94 (WA*)。以 B 繪圖時，圖下自動加註換算方式（可在樣式面板改寫或關閉）。</li>
 <li>圖表右側可改顏色、填滿圖樣（斜線、點點、交叉…）與點形狀；「黑白印刷樣式」一鍵改成黑灰色＋不同圖樣。</li>
 <li>表格可「複製表格」直接貼到試算表，或「匯出 CSV」；圖表可「匯出圖檔」，PNG 可設定公分＋DPI（會寫入 DPI 資訊，置入 Word 時尺寸正確）或像素＋倍率，也可存 SVG 向量檔。</li>
 </ol>
@@ -1265,9 +1323,9 @@ RENDER.help = (body) => {
 <li><b>磨耗對照.csv</b>：磨耗原始寫法 → Lemoine 分數。</li>
 <li><b>網頁工具設定.json</b>：篩選、性別修改、臼齒排除、圖表樣式等。</li>
 </ul>
-<p class="muted">共用設定（所有遺址）：程式/設定/骨骼分類.csv（骨骼別名、區域、順序、預設 MNI 採計）、物種別名.csv（中文名、反芻類）、側別對照.csv。沒有這些檔案時使用內建預設。平板或唯讀模式下，設定存在這台裝置的瀏覽器中，可另外下載備份。</p>
+<p class="muted">共用設定（所有遺址）：程式/設定/骨骼分類.csv（骨骼別名、區域、順序、預設 MNI 採計）、物種別名.csv（中文名、反芻類）、物種分類.csv（辨識結果與上層分類）、側別對照.csv。沒有這些檔案時使用內建預設。平板或唯讀模式下，設定存在這台裝置的瀏覽器中，可另外下載備份。</p>
 <p class="muted">版本 ${APP_VERSION}。所有計算都在這台裝置的瀏覽器中進行，資料不會上傳。</p>
-<p class="muted">骨骼名稱別名、骨骼區域與順序、預設 MNI 採計部位在 程式/設定/骨骼分類.csv；中文物種名與反芻類在 程式/設定/物種別名.csv。計算規則與 程式/zooarch/*.py 相同。</p>` })));
+<p class="muted">骨骼名稱別名、骨骼區域與順序、預設 MNI 採計部位在 程式/設定/骨骼分類.csv；中文物種名與反芻類在 程式/設定/物種別名.csv。</p>` })));
 };
 
 // 測試介面
