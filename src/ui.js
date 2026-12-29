@@ -2,7 +2,7 @@
 // 介面
 // ============================================================================
 "use strict";
-const APP_VERSION = "1.3.2（2026-12-29）";
+const APP_VERSION = "1.3.3（2026-12-29）";
 const $ = (id) => document.getElementById(id);
 const escH = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function h(tag, attrs = {}, ...kids) {
