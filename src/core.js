@@ -125,60 +125,60 @@ const Core = (() => {
   }
 
   // ---------------------------------------------------------------- 設定
-  const DEFAULT_ELEMENTS = `標準名稱,別名,骨骼區域,部位順序,側別MNI
-skull,頭骨;顱骨,顱部,1,N
-cranium,,顱部,2,N
-maxilla,上顎;上頜,顱部,3,Y
-premaxilla,,顱部,4,Y
-nasal,,顱部,5,N
-zygomatic,,顱部,6,N
-mandible,下顎;下頜,顱部,7,Y
-hyoid,,顱部,8,N
-tooth,牙齒,顱部,9,N
-antler,鹿角,顱部,10,N
-atlas,,軀幹,1,N
-axis,,軀幹,2,N
-cervical,cervical vertebra;頸椎,軀幹,3,N
-thoracic,thoracic vertebra;胸椎,軀幹,4,N
-lumbar,lumbar vertebra;腰椎,軀幹,5,N
-sacrum,薦椎;synsacrum,軀幹,6,N
-caudal,caudal vertebra;尾椎;尾骨,軀幹,7,N
-vertebrae,vertebra;脊椎,軀幹,8,N
-rib,肋骨,軀幹,9,N
-sternum,胸骨,軀幹,10,N
-pelvis,盆骨;骨盆;innominate;os coxae,軀幹,11,Y
-ilium,,軀幹,12,Y
-ischium,,軀幹,13,Y
-pubis,,軀幹,14,Y
-scapula,肩胛骨,近端多肉骨骼,1,Y
-humerus,肱骨,近端多肉骨骼,2,Y
-radius,橈骨,近端多肉骨骼,3,Y
-ulna,尺骨,近端多肉骨骼,4,Y
-radio-ulna,radioulna;radius+ulna;radius & ulna;radius and ulna,近端多肉骨骼,5,Y
-femur,股骨,近端多肉骨骼,6,Y
-patella,髕骨,近端多肉骨骼,7,Y
-tibia,脛骨,近端多肉骨骼,8,Y
-fibula,腓骨,近端多肉骨骼,9,Y
-tibio-fibula,tibiofibula,近端多肉骨骼,10,Y
-coracoid,,近端多肉骨骼,11,Y
-clavicle,,近端多肉骨骼,12,N
-wishbone,furcula,近端多肉骨骼,13,N
-tibiotarsus,,近端多肉骨骼,14,Y
-carpus,腕骨,遠端少肉骨骼,1,N
-tarsus,跗骨,遠端少肉骨骼,2,N
-calcaneus,跟骨,遠端少肉骨骼,3,Y
-astragalus,距骨;talus,遠端少肉骨骼,4,Y
-central tarsal,centrotarsal;naviculocuboid;os centrotarsale;centrotarsale;navicular-cuboid,遠端少肉骨骼,5,Y
-os malleolare,malleolus,遠端少肉骨骼,6,Y
-MC,metacarpal;metacarpus;掌骨,遠端少肉骨骼,7,反芻類
-MT,metatarsal;metatarsus;蹠骨,遠端少肉骨骼,8,反芻類
-MP,metapodial;掌蹠骨,遠端少肉骨骼,9,N
-carpometacarpus,,遠端少肉骨骼,10,Y
-tarsometatarsus,,遠端少肉骨骼,11,Y
-phalanx,phalanx*;指骨;趾骨;phalange;phalanges;phalanx 1;phalanx 2;phalanx 3;ph1;ph2;ph3;第一指骨;第二指骨;第三指骨,遠端少肉骨骼,12,N
-sesamoid,,遠端少肉骨骼,13,N
-LB,long bone;long bone fragment;long bone fragments;長骨,其他,1,N
-UN,unknown;un;fragment;fragments;frag;frags;indet;indet.;unidentified;不明;碎片,其他,2,N
+  // 中文名稱沿用 Fauna_REC（獸骨辨識紀錄工具）的用詞；使用者可在 骨骼分類.csv 的「中文名稱」欄修改
+  const DEFAULT_ELEMENTS = `標準名稱,中文名稱,別名,骨骼區域,部位順序,側別MNI
+cranium,顱骨,skull;頭骨;顱骨;cran,顱部,2,N
+maxilla,上顎骨,上顎;上頜,顱部,3,Y
+premaxilla,前上顎骨,,顱部,4,Y
+nasal,鼻骨,,顱部,5,N
+zygomatic,顴骨,,顱部,6,N
+mandible,下顎骨,下顎;下頜;mand,顱部,7,Y
+hyoid,舌骨,,顱部,8,N
+tooth,牙齒,牙齒,顱部,9,N
+antler,鹿角,鹿角,顱部,10,N
+atlas,寰椎,,軀幹,1,N
+axis,樞椎,,軀幹,2,N
+cervical,頸椎,cervical vertebra;頸椎,軀幹,3,N
+thoracic,胸椎,thoracic vertebra;胸椎,軀幹,4,N
+lumbar,腰椎,lumbar vertebra;腰椎,軀幹,5,N
+sacrum,薦骨,薦椎;synsacrum,軀幹,6,N
+caudal,尾椎,caudal vertebra;尾椎;尾骨,軀幹,7,N
+vertebrae,脊椎,vertebra;脊椎,軀幹,8,N
+rib,肋骨,肋骨,軀幹,9,N
+sternum,胸骨,胸骨,軀幹,10,N
+pelvis,骨盆,盆骨;骨盆;innominate;os coxae,軀幹,11,Y
+ilium,髂骨,,軀幹,12,Y
+ischium,坐骨,,軀幹,13,Y
+pubis,恥骨,,軀幹,14,Y
+scapula,肩胛骨,肩胛骨,近端多肉骨骼,1,Y
+humerus,肱骨,肱骨,近端多肉骨骼,2,Y
+radius,橈骨,橈骨,近端多肉骨骼,3,Y
+ulna,尺骨,尺骨,近端多肉骨骼,4,Y
+radio-ulna,橈尺骨,radioulna;radius+ulna;radius & ulna;radius and ulna,近端多肉骨骼,5,Y
+femur,股骨,股骨,近端多肉骨骼,6,Y
+patella,髕骨,髕骨,近端多肉骨骼,7,Y
+tibia,脛骨,脛骨,近端多肉骨骼,8,Y
+fibula,腓骨,腓骨,近端多肉骨骼,9,Y
+tibio-fibula,脛腓骨,tibiofibula,近端多肉骨骼,10,Y
+coracoid,烏喙骨,,近端多肉骨骼,11,Y
+clavicle,鎖骨,,近端多肉骨骼,12,N
+wishbone,叉骨,furcula,近端多肉骨骼,13,N
+tibiotarsus,脛跗骨,,近端多肉骨骼,14,Y
+carpus,腕骨,腕骨,遠端少肉骨骼,1,N
+tarsus,跗骨,跗骨,遠端少肉骨骼,2,N
+calcaneus,跟骨,跟骨,遠端少肉骨骼,3,Y
+astragalus,距骨,距骨;talus,遠端少肉骨骼,4,Y
+central tarsal,中央跗骨,centrotarsal;naviculocuboid;os centrotarsale;centrotarsale;navicular-cuboid,遠端少肉骨骼,5,Y
+os malleolare,踝骨,malleolus,遠端少肉骨骼,6,Y
+MC,掌骨,metacarpal;metacarpus;掌骨,遠端少肉骨骼,7,反芻類
+MT,蹠骨,metatarsal;metatarsus;蹠骨,遠端少肉骨骼,8,反芻類
+MP,掌蹠骨,metapodial;掌蹠骨,遠端少肉骨骼,9,N
+carpometacarpus,腕掌骨,,遠端少肉骨骼,10,Y
+tarsometatarsus,跗蹠骨,,遠端少肉骨骼,11,Y
+phalanx,指（趾）節骨,phalanx*;指骨;趾骨;phalange;phalanges;phalanx 1;phalanx 2;phalanx 3;ph1;ph2;ph3;第一指骨;第二指骨;第三指骨,遠端少肉骨骼,12,N
+sesamoid,籽骨,,遠端少肉骨骼,13,N
+LB,肢骨碎片,long bone;long bone fragment;long bone fragments;長骨,其他,1,N
+UN,不明碎片,unknown;un;fragment;fragments;frag;frags;indet;indet.;unidentified;不明;碎片,其他,2,N
 `;
   const DEFAULT_ALIASES = `資料名稱,中文名,反芻類
 Sus,豬,N
@@ -327,42 +327,76 @@ N/A,-
 NA,-
 n/a,-
 `;
+  const DEFAULT_ZH = Object.fromEntries(parseCSV(DEFAULT_ELEMENTS).rows.map((r) => [r.標準名稱, r.中文名稱]));
   function makeConfig(elementsCSV, aliasesCSV, sidesCSV, taxaCSV) {
-    const et = parseCSV(elementsCSV || DEFAULT_ELEMENTS).rows;
+    let et = parseCSV(elementsCSV || DEFAULT_ELEMENTS).rows;
+    // 頭骨與顱骨是同一種骨骼：1.4.0 以前的設定檔分成 skull、cranium 兩列，讀取時合併為 cranium
+    const cra = et.find((r) => r.標準名稱 === "cranium"), sku = et.find((r) => r.標準名稱 === "skull");
+    if (cra && sku) { et = et.filter((r) => r !== sku); cra.別名 = uniq(["skull", ...`${sku.別名 || ""};${cra.別名 || ""}`.split(";").map((x) => x.trim())].filter(Boolean)).join(";"); }
+    for (const [std, a] of [["cranium", "cran"], ["mandible", "mand"]]) {   // 簡寫；使用者已另行歸類時以使用者的為準
+      const e = et.find((r) => r.標準名稱 === std), used = et.some((r) => [r.標準名稱, ...String(r.別名 || "").split(";")].some((x) => x.trim().toLowerCase() === a));
+      if (e && !used) e.別名 = [e.別名, a].filter(Boolean).join(";");
+    }
     const al = parseCSV(aliasesCSV || DEFAULT_ALIASES).rows;
-    const idx = {}, info = {};
+    const idx = {}, info = {}, zh = {};
     for (const r of et) {
       idx[r.標準名稱.toLowerCase()] = r.標準名稱;
       for (const a of [r.標準名稱, ...String(r.別名 || "").split(";")]) {
         const k = a.trim().toLowerCase(); if (!k) continue;
         idx[k] = r.標準名稱; idx[k.replace(/[\s\-_]+/g, "")] = r.標準名稱;
       }
+      zh[r.標準名稱] = r.中文名稱 = String(r.中文名稱 || "").trim() || DEFAULT_ZH[r.標準名稱] || extraZh(r.標準名稱);   // 舊的設定檔沒有這一欄
       info[r.標準名稱] = { region: r.骨骼區域, order: Number(r.部位順序), mni: r.側別MNI };
     }
+    for (const [std, z] of Object.entries(zh)) if (z && idx[z] === undefined) idx[z] = std;   // 清單直接寫中文名稱時也認得
     const sideMap = {};
     for (const r of parseCSV(DEFAULT_SIDES).rows.concat(sidesCSV ? parseCSV(sidesCSV).rows : [])) sideMap[String(r.原始寫法).trim().toUpperCase()] = r.歸入;
     return {
-      elements: et, aliases: al, idx, info, sideMap, taxa: makeTaxa(taxaCSV),
+      elements: et, aliases: al, idx, info, zh, sideMap, taxa: makeTaxa(taxaCSV),
       ruminants: new Set(al.filter((r) => String(r.反芻類).toUpperCase() === "Y").map((r) => r.資料名稱)),
     };
   }
+
+  /** 骨骼分類.csv 沒有單獨列出、或寫法比標準名稱更細者的中文名稱（只用於顯示，不影響歸類） */
+  const EXTRA_ZH = {
+    "phalange 1": "第一指（趾）節骨", "phalange 2": "第二指（趾）節骨", "phalange 3": "第三指（趾）節骨",
+    "phalanx 1": "第一指（趾）節骨", "phalanx 2": "第二指（趾）節骨", "phalanx 3": "第三指（趾）節骨",
+    ph1: "第一指（趾）節骨", ph2: "第二指（趾）節骨", ph3: "第三指（趾）節骨",
+    synsacrum: "綜薦骨", "horn core": "角心", alveolar: "齒槽殘件", baculum: "陰莖骨",
+    angular: "角骨", basioccipital: "基枕骨", basipterygium: "腰帶骨", ceratohyal: "角舌骨", "ceratohyal + urohyal (fused)": "角舌骨＋尾舌骨（癒合）",
+    cleithrum: "匙骨", dentary: "齒骨", "dermal spine": "皮棘", exethmoid: "外篩骨", "gular plate": "喉板", hyomandibular: "舌頜骨", hypural: "尾下骨",
+    opercle: "鰓蓋骨", opercular: "鰓蓋骨", otolith: "耳石", "palatinal teeth": "腭齒", palatinum: "腭骨", palatine: "腭骨", "pharyngeal teeth": "咽齒",
+    posttemporal: "後顳骨", preopercular: "前鰓蓋骨", preopercle: "前鰓蓋骨", pterygiophore: "擔鰭骨", quadrate: "方骨", radial: "輻狀骨", scale: "鱗片", spine: "棘",
+    supracleithrum: "上匙骨", urohyal: "尾舌骨", urostyle: "尾桿骨", rostrum: "吻部", shell: "龜殼", carapace: "背甲", plastron: "腹甲", chela: "螯",
+    "dorsal fin": "背鰭", "rostral node": "吻軟骨", scutum: "鱗甲", scute: "鱗甲", sting: "尾刺", stings: "尾刺", fish: "魚骨",
+  };
 
   const VERT_KEYS = [["cervical", /cervical|頸椎/i], ["thoracic", /thoracic|胸椎/i], ["lumbar", /lumbar|腰椎/i],
     ["sacrum", /sacr|薦椎/i], ["caudal", /caudal|尾椎/i]];
 
   /** 依序嘗試：原樣 → 去掉 *? → 去掉括號註記 → 去掉空白與連字號 → 去掉結尾數字（Phalange 1） */
-  function lookupElement(cfg, name) {
+  function nameTries(name) {
     const s = String(name || "").replace(/\s+/g, " ").trim().toLowerCase();
-    if (!s) return "UN";
+    if (!s) return [];
     const tries = [s, s.replace(/[*?？]+$/, "").trim()];
     tries.push(tries[1].replace(/\s*[(（][^)）]*[)）]\s*/g, " ").trim());
     tries.push(tries[2].replace(/[\s\-_]+/g, ""));
     tries.push(tries[2].replace(/\s*\d+$/, "").trim(), tries[3].replace(/\d+$/, ""));
     tries.push(tries[4].replace(/s$/, ""), tries[4].replace(/es$/, ""));
     tries.push(tries[2].replace(/\s+bones?$/, "").trim(), tries[2].replace(/\s+/g, ""));
-    for (const t of tries) if (t && cfg.idx[t] !== undefined) return cfg.idx[t];
+    return tries.filter(Boolean);
+  }
+  function lookupElement(cfg, name) {
+    const tries = nameTries(name);
+    if (!tries.length) return "UN";
+    for (const t of tries) if (cfg.idx[t] !== undefined) return cfg.idx[t];
     return null;
   }
+  const extraZh = (name) => { for (const t of nameTries(name)) if (Object.hasOwn(EXTRA_ZH, t)) return EXTRA_ZH[t]; return ""; };
+  /** 標準名稱的中文（程式內部與設定檔仍用標準名稱，只有顯示用中文）；沒有對應時傳回原名 */
+  const elementZh = (cfg, std) => cfg.zh[std] || extraZh(std) || String(std ?? "");
+  /** 清單原始寫法的中文：比標準名稱更細的寫法（例如 Phalange 1）保留細節；note 用來分辨脊椎類別；teeth＝這筆紀錄有牙齒 */
+  const boneZh = (cfg, raw, note = "", teeth = false) => (String(raw ?? "").trim() ? extraZh(raw) || elementZh(cfg, toothedBone(normalizeElement(cfg, raw, note), teeth || craniumNote(note) === "maxilla")) : "");
   function isKnownElement(cfg, name) { return lookupElement(cfg, name) !== null; }
   function normalizeElement(cfg, name, note = "") {
     const s = String(name || "").replace(/\s+/g, " ").trim();
@@ -529,6 +563,26 @@ n/a,-
    *  （顎骨標本一列記多個齒位「P4 M1 M2」的清單不算，那一列仍是一件顎骨） */
   const SINGLE_TOOTH = /^d?(?:[ICPM]\d|C)$/i;
   const toothOfRow = (r) => { const p = splitPos(r.齒位).pos; return SINGLE_TOOTH.test(p) ? p : ""; };
+  /** 齒位欄有記錄牙齒的列（備註中的文字不算） */
+  const hasTooth = (r) => [r.齒位, r["齒位.1"]].some((v) => /[A-Za-z]|齒/.test(String(v ?? "")));
+  /** 顱骨（cranium、skull、Cran）帶有牙齒時就是上顎骨（使用者定） */
+  const toothedBone = (el, teeth) => (teeth && el === "cranium" ? "maxilla" : el);
+  /** 顱骨的備註是否寫明上顎或齒位（使用者定，2026-12-30）。
+      maxilla＝改歸上顎骨；unsure＝不確定（疑似上顎、maxilla or mandible、maxilla？）；pre＝前上顎骨；空字串＝沒有寫明。後三者維持顱骨 */
+  function craniumNote(note) {
+    let t = String(note ?? "").replace(/\s+/g, " ");
+    const pre = /pre[\s-]*max|前上[顎頜]|門齒骨/i.test(t);
+    t = t.replace(/pre[\s-]*max[a-z]*|前上[顎頜]骨?|門齒骨/gi, "◇");
+    const MX = "(?:max+il[a-z]*|\\bmaxi?\\b\\.?|上[顎頜]骨?)";
+    if (new RegExp(MX, "i").test(t)) {
+      const unsure = [`(?:疑似|可能|prob[a-z]*\\.?|maybe|perhaps)\\s*[為是]?\\s*(?:[左右]側?)?\\s*${MX}`, `n[o']t fit (?:the )?${MX}`, `${MX}\\s*(?:bone)?\\s*[?？]`,
+        `(?:\\bor\\b|或)\\s*${MX}`, `${MX}\\s*(?:bone)?\\s*(?:\\bor\\b|或)`, `${MX}\\s*(?:and|&|\\+|/)\\s*(?:mand|下[顎頜])`];
+      return unsure.some((p) => new RegExp(p, "i").test(t)) ? "unsure" : "maxilla";
+    }
+    if (pre) return "pre";
+    if (/mand|下[顎頜]|顱骨/i.test(t)) return "";   // 可能是下顎，或記錄者寫明是（近完整的）顱骨
+    return /(?:^|[^A-Za-z0-9])(?:d?[IPM]|d?PM)\d(?!\d)|犬齒|門齒|臼齒/i.test(t) ? "maxilla" : "";
+  }
   function isPerToothList(rows) {
     if (!rows.some((r) => r.上下顎)) return false;
     const first = new Map();
@@ -554,7 +608,9 @@ n/a,-
       r._sp = map.get(r.物種) ?? r.物種;
       r._spOrder = ord.get(r._sp) ?? 9999;
       r._spInclude = inc.get(r._sp) ?? true;
-      r._el = normalizeElement(cfg, r.骨骼, r.備註 || "");
+      r._el = toothedBone(normalizeElement(cfg, r.骨骼, r.備註 || ""), hasTooth(r));
+      r._elByNote = r._el === "cranium" && craniumNote(r.備註) === "maxilla";
+      if (r._elByNote) { r._el = "maxilla"; log.push({ 類型: "顱骨依備註改歸上顎骨", 流水號: r.流水號, 原表列號: r._列號, 內容: String(r.備註) }); }
       const i = elementInfo(cfg, r._el);
       r._region = i.region; r._regionIdx = i.regionIdx; r._elIdx = i.order; r._mni = i.mni;
       r._side = normalizeSide(r.側, cfg);
@@ -724,7 +780,7 @@ n/a,-
         const m = Math.max(...use.map((e) => e[key]));
         if (m === 0) return [1, "無可判側別骨骼，以出現計 1"];
         const basis = [];
-        for (const e of use) for (const s of ["L", "R"]) if (e[s][sub] === m) basis.push(`${e.骨骼部位} ${s}`);
+        for (const e of use) for (const s of ["L", "R"]) if (e[s][sub] === m) basis.push(`${elementZh(cfg, e.骨骼部位)} ${s === "L" ? "左" : "右"}`);
         return [m, basis.join("、")];
       };
       const [sm, sb] = best("側別最大", "n");
@@ -776,7 +832,8 @@ n/a,-
   const UPPER_PAT = /upper|上顎|上頜|上犬|maxill/i, LOWER_PAT = /lower|下顎|下頜|下犬|mandib/i;
   const SAME_IND = /同個體|同一個體|same individual/i;
   const UPPER_BONES = new Set(["maxilla", "premaxilla", "skull", "cranium"]), LOWER_BONES = new Set(["mandible"]);
-  const SEX_ROWS = ["male", "male?", "female", "female?"];
+  const SEX_ROWS = ["male", "male?", "female?", "female"];
+  const SEX_ZH = { male: "雄性", "male?": "疑似雄性", "female?": "疑似雌性", female: "雌性" };   // 顯示用；設定檔仍存 male／female
 
   function jawFrom(cfg, text, bone) {
     const up = UPPER_PAT.test(text), low = LOWER_PAT.test(text);
@@ -997,7 +1054,7 @@ n/a,-
   const LEMOINE = {
     Specific: {
       order: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
-      ages: { 1: "≤1 mo", 2: "3–5 mos", 3: "6–8 mos", 4: "8–12 mos", 5: "12–16 mos", 6: "18–30 mos", 7: "30–52 mos", 8: "52–72 mos", 9: "72–96 mos", 10: ">96 mos" },
+      ages: { 1: "≤1 個月", 2: "3–5 個月", 3: "6–8 個月", 4: "8–12 個月", 5: "12–16 個月", 6: "18–30 個月", 7: "30–52 個月", 8: "52–72 個月", 9: "72–96 個月", 10: ">96 個月" },
       t: {
         1: ["U-7", "U", "U-2", "U", "U"], 2: ["8-10", "U-3", "3-6", "U-2", "U"], 3: ["9-11", "U-3", "7-9", "2-3", "U-2"],
         4: ["11-S/11-15", "U-7", "9-11", "4-7", "U-3"], 5: ["S", "8-10", "9-12", "7-9", "2-4/2-5"], 6: ["S", "8-11", "10-12", "8-10", "4-8"],
@@ -1007,7 +1064,7 @@ n/a,-
     },
     "Simplified-A": {
       order: ["A", "B", "C", "D", "E", "F", "G"],
-      ages: { A: "≤1 mo", B: "3–8 mos", C: "8–12 mos", D: "12–16 mos", E: "18–52 mos", F: "52–96 mos", G: ">96 mos" },
+      ages: { A: "≤1 個月", B: "3–8 個月", C: "8–12 個月", D: "12–16 個月", E: "18–52 個月", F: "52–96 個月", G: ">96 個月" },
       t: {
         A: ["U-7", "U", "U-2", "U", "U"], B: ["8-11", "U-3", "3-9", "U-3", "U-2"], C: ["11-S/11-15", "U-7", "9-11", "4-7", "U-3"],
         D: ["S", "8-10", "9-12", "7-9", "2-4/2-5"], E: ["S", "8-12", "10-14", "8-11", "4-9"], F: ["S", "10-14/9-14", "14-19", "10-16", "7-12"],
@@ -1016,7 +1073,7 @@ n/a,-
     },
     "Simplified-B": {
       order: ["I", "II", "III", "IV"],
-      ages: { I: "0–12 mos", II: "12–52 mos", III: "52–96 mos", IV: ">96 mos" },
+      ages: { I: "0–12 個月", II: "12–52 個月", III: "52–96 個月", IV: ">96 個月" },
       t: {
         I: ["U-S/U-15", "U-7", "U-11", "U-7", "U-3"], II: ["S", "8-12", "9-14", "7-11", "2-9"],
         III: ["S", "10-14/9-14", "14-19", "10-16", "7-12"], IV: ["S", "13-14", "18-19", "16-19", "12-15"],
@@ -1151,8 +1208,10 @@ n/a,-
     return s === "v" || s === "V" ? "v" : s;
   }
   /** mapping: {原始(已正規化)寫法: 歸入類別}；歸入為空字串 → 視為無紀錄 */
+  /** sp 可以是一個物種，或物種陣列（合併計算） */
   function marks(rows, sp, item, mapping = {}) {
-    const rs = rows.filter((r) => r._sp === sp);
+    const want = new Set([].concat(sp));
+    const rs = rows.filter((r) => want.has(r._sp));
     const raw = new Map();
     for (const r of rs) {
       const v = normMark(r[item]);
@@ -1166,7 +1225,7 @@ n/a,-
     const cols = [...catTot].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
     const byEl = groupBy(rs, (r) => r._el);
     const t = [...byEl.values()].map((xs) => {
-      const row = { 骨骼部位: xs[0]._el, _ri: xs[0]._regionIdx, _oi: xs[0]._elIdx };
+      const row = { 骨骼部位: xs[0]._el, 骨骼區域: xs[0]._region, _ri: xs[0]._regionIdx, _oi: xs[0]._elIdx };
       cols.forEach((c) => (row[c] = 0));
       for (const r of xs) { const v = normMark(r[item]); if (!v) continue; const c = cat(v); if (c) row[c] += r._qty; }
       row.有紀錄合計 = sum(cols, (c) => row[c]);
@@ -1180,6 +1239,26 @@ n/a,-
     cols.concat(["有紀錄合計", "總數", "無紀錄"]).forEach((c) => (tot[c] = sum(t, (x) => x[c])));
     tot.有紀錄百分比 = tot.總數 ? tot.有紀錄合計 / tot.總數 : 0;
     return { table: t, total: tot, cols, rawValues: [...raw.values()].sort((a, b) => b.數量加總 - a.數量加總) };
+  }
+
+  /** 不同物種的表面痕比較。各物種用 marks() 分別計算，所以數字與單一物種的結果相同。
+      overall：每個物種一列；parts：每個部位（by="el"）或區域（by="region"）一列，v[物種] = {n: 有紀錄件數, tot: NISP, pct}。
+      cat：只看某一類（空白＝全部有紀錄者）；該物種沒有這個部位時 pct 為 null */
+  function marksCompare(rows, sps, item, mapping = {}, by = "el", cat = "") {
+    const per = sps.map((sp) => ({ sp, res: marks(rows, sp, item, mapping) }));
+    const tot = new Map();
+    for (const { res } of per) for (const c of res.cols) tot.set(c, (tot.get(c) || 0) + res.total[c]);
+    const cols = [...tot].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+    const overall = per.map(({ sp, res }) => ({ 物種: sp, ...Object.fromEntries(cols.map((c) => [c, res.total[c] || 0])),
+      有紀錄合計: res.total.有紀錄合計, 無紀錄: res.total.無紀錄, 總數: res.total.總數, 有紀錄百分比: res.total.有紀錄百分比 }));
+    const parts = new Map();
+    for (const { sp, res } of per) for (const x of res.table) {
+      const k = by === "region" ? x.骨骼區域 : x.骨骼部位;
+      if (!parts.has(k)) parts.set(k, { 名稱: k, 骨骼區域: x.骨骼區域, _ri: x._ri, _oi: by === "region" ? 0 : x._oi, v: Object.fromEntries(sps.map((s) => [s, { n: 0, tot: 0, pct: null }])) });
+      const c = parts.get(k).v[sp];
+      c.n += cat ? x[cat] || 0 : x.有紀錄合計; c.tot += x.總數; c.pct = c.tot ? c.n / c.tot : null;
+    }
+    return { cols, overall, parts: [...parts.values()].sort((a, b) => a._ri - b._ri || a._oi - b._oi || String(a.名稱).localeCompare(String(b.名稱))) };
   }
 
   // ---------------------------------------------------------------- 臼齒測量
@@ -1319,9 +1398,9 @@ n/a,-
   return {
     parseCSV, fromMatrix, taxOf, FIELDS, TAXON_LEVELS, detectFields, applyFields, isKnownElement, lookupElement, toCSV, groupBy, sum, uniq, qtyOf, makeConfig, normalizeElement, elementInfo, normalizeSide, zonesOf,
     defaultSpeciesGroups, groupsFromCSV, groupsToCSV, resolveSpecies, lookupTaxon, fillTaxa, prepare, filterLongs, speciesNotes, fauna, mni, mniDefault, chromatic,
-    elements, sex, age, marks, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
+    elements, sex, age, marks, marksCompare, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
     LEMOINE, SYSTEMS, defaultWearScore, scoresOf, toothClasses, lemoineAssign, lemoineSummary, ownSystem,
-    MAIN_TEETH, MARK_ITEMS, MOLAR_ITEMS, ALL_MI, SEX_ROWS, REGION_ORDER, NON_TAXON, RANKS, DEFAULT_ELEMENTS, DEFAULT_ALIASES, DEFAULT_TAXA,
+    MAIN_TEETH, MARK_ITEMS, MOLAR_ITEMS, ALL_MI, SEX_ROWS, SEX_ZH, elementZh, boneZh, craniumNote, REGION_ORDER, NON_TAXON, RANKS, DEFAULT_ELEMENTS, DEFAULT_ALIASES, DEFAULT_TAXA,
   };
 })();
 if (typeof module !== "undefined") module.exports = Core;

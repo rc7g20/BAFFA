@@ -14,7 +14,7 @@ const Charts = (() => {
     colors: {}, binWidth: "", binStart: "", xMin: "", xMax: "", yMin: "", yMax: "", stacked: false, labelAngle: "auto",
     background: "#ffffff",
     colorBy: "", patterns: {}, patternSize: 8, patternWidth: 1.2, patternBg: "#ffffff", shapes: {},
-    groupGap: 0.6, showGroups: true, showNotes: true,
+    groupGap: 0.6, showGroups: true, showNotes: true, labels: {},
   };
   const PATTERNS = [["", "實心（無圖樣）"], ["diag", "斜線 ／"], ["diag2", "斜線 ＼"], ["cross", "交叉斜線 ╳"], ["horiz", "橫線 ═"],
     ["vert", "直線 ║"], ["grid", "方格 ╬"], ["dots", "點點 ⠿"], ["dense", "密點"], ["empty", "空白（只有外框）"]];
@@ -98,6 +98,13 @@ const Charts = (() => {
     return { edges, counts, w };
   }
 
+  /** 圖上文字：使用者在樣式面板改寫過的圖例／類別文字（st.labels），沒有改寫時用原名 */
+  const labelOf = (st, k) => (st.labels && st.labels[k]) || String(k ?? "");
+  /** 標題中的 {物種} 換成目前的物種（spec.sp），切換物種時自訂標題也會跟著更新 */
+  const SP_TOKEN = "{物種}";
+  const fillVars = (text, spec) => (spec && spec.sp ? String(text ?? "").split(SP_TOKEN).join(spec.sp) : String(text ?? ""));
+  const titleOf = (spec, st) => fillVars(st.title, spec) || (spec && spec.title) || "";
+
   /**
    * spec: {type:'bar'|'hbar'|'line'|'scatter'|'hist', categories, series:[{name, values|points}], valueFormat}
    * style: DEFAULT_STYLE 的欄位
@@ -105,7 +112,8 @@ const Charts = (() => {
   function render(spec, style0, size) {
     const st = { ...DEFAULT_STYLE, ...style0 };
     // 樣式中留空的標題／軸標題，使用資料提供的預設文字
-    for (const k of ["title", "xLabel", "yLabel"]) if (!st[k] && spec[k]) st[k] = spec[k];
+    for (const k of ["title", "xLabel", "yLabel"]) st[k] = fillVars(st[k], spec) || spec[k] || "";
+    const T = (k) => labelOf(st, k);
     const W = size ? size.w : st.width, H = size ? size.h : st.height;
     const fs = Number(st.fontSize) || 13;
     const type = spec.type;
@@ -153,6 +161,7 @@ const Charts = (() => {
     let yT = niceTicks(yLo, yHi, Math.max(3, Math.round((H - 120) / 60)));
     if (!spec.yFixed && num(st.yMax) === null && yT.max > 0 && dataHi >= yT.max - yT.step * 0.02) yT = niceTicks(yLo, yHi + yT.step * 0.5, Math.max(3, Math.round((H - 120) / 60)));
     if (num(st.yMin) === null) yLo = Math.min(yLo, yT.min); if (num(st.yMax) === null) yHi = yT.max;
+    if (spec.pctMax1 && num(st.yMax) === null && dataHi <= 1 + 1e-9 && yHi > 1) yHi = 1;   // 部分佔整體的百分比，軸不超過 100%
     const yDec = Math.max(0, -Math.floor(Math.log10(yT.step) + 1e-9));
     let xT = null;
     if (type === "scatter" || type === "hist") {
@@ -178,13 +187,13 @@ const Charts = (() => {
 
     // ----- 版面
     const showLegend = st.legend !== "none" && keyList.length > 1;
-    if (showLegend) keyList.forEach((k) => legendItems.push({ name: k, color: colorOfKey(k) }));
-    const legW = showLegend && st.legend === "right" ? Math.min(220, Math.max(...legendItems.map((l) => textW(l.name, fs))) + 44) : 0;
+    if (showLegend) keyList.forEach((k) => legendItems.push({ name: k, text: T(k), color: colorOfKey(k) }));
+    const legW = showLegend && st.legend === "right" ? Math.min(220, Math.max(...legendItems.map((l) => textW(l.text, fs))) + 44) : 0;
     const legH = showLegend && (st.legend === "top" || st.legend === "bottom") ? fs + 14 : 0;
     const titleH = st.title ? fs * 1.5 + 10 : 8;
     const yTickW = Math.max(...yT.ticks.map((t) => textW(tickFmt(t, type === "hist" ? "int" : valFmt, yDec), fs * 0.92))) + 10;
     let catLabelW = 0, rot = 0;
-    const catLabels = type === "hist" ? [] : cats.map(String);
+    const catLabels = type === "hist" ? [] : cats.map(T);
     if (type === "hbar") catLabelW = Math.max(0, ...catLabels.map((c) => textW(c, fs * 0.92))) + 10;
     let left = 14 + (st.yLabel ? fs * 1.4 : 0) + (type === "hbar" ? catLabelW : yTickW);
     let right = 16 + legW;
@@ -283,15 +292,15 @@ const Charts = (() => {
           else { x = left + pos(i) + off; w = bw; y = Math.min(vs(a), vs(b)); h = Math.abs(vs(b) - vs(a)); }
           const pat = st.patterns && st.patterns[k];
           const strokeW = pat ? Math.max(sw, 0.8) : sw;
-          out.push(`<rect x="${x}" y="${y}" width="${Math.max(0, w)}" height="${Math.max(0, h)}" fill="${fillOf(k)}" fill-opacity="${fo}" stroke="${strokeW ? strokeFor(col) : "none"}" stroke-width="${strokeW}"><title>${esc(s.name)} ${esc(c)}: ${esc(fmt(v, valFmt))}</title></rect>`);
+          out.push(`<rect x="${x}" y="${y}" width="${Math.max(0, w)}" height="${Math.max(0, h)}" fill="${fillOf(k)}" fill-opacity="${fo}" stroke="${strokeW ? strokeFor(col) : "none"}" stroke-width="${strokeW}"><title>${esc(T(s.name))} ${esc(T(c))}: ${esc(fmt(v, valFmt))}</title></rect>`);
           if (!st.stacked) out.push(type === "hbar" ? valueLabel(x + w + 4, y + h / 2 + fs * 0.3, v, "start") : valueLabel(x + w / 2, y - 4, v));
         });
         if (st.stacked && st.showValues) out.push(type === "hbar" ? valueLabel(vs(acc) + 4, top + pos(i) + slot / 2 + fs * 0.3, acc, "start") : valueLabel(left + pos(i) + slot / 2, vs(acc) - 4, acc));
       });
       // 類別標籤
       cats.forEach((c, i) => {
-        if (type === "hbar") out.push(`<text x="${left - 6}" y="${top + pos(i) + slot / 2 + fs * 0.32}" text-anchor="end" font-size="${fs * 0.92}">${esc(c)}</text>`);
-        else catLabel(out, left + pos(i) + slot / 2, top + plotH, c, rot, fs);
+        if (type === "hbar") out.push(`<text x="${left - 6}" y="${top + pos(i) + slot / 2 + fs * 0.32}" text-anchor="end" font-size="${fs * 0.92}">${esc(T(c))}</text>`);
+        else catLabel(out, left + pos(i) + slot / 2, top + plotH, T(c), rot, fs);
       });
       // 分組標示
       if (grp) {
@@ -302,11 +311,11 @@ const Charts = (() => {
           if (type === "bar") {
             const y = top + plotH + bottomLab - groupH + 4;
             out.push(`<path d="M${left + p0},${y - 4} L${left + p0},${y} L${left + p1},${y} L${left + p1},${y - 4}" fill="none" stroke="#777"/>`);
-            out.push(`<text x="${left + (p0 + p1) / 2}" y="${y + fs * 1.05}" text-anchor="middle" font-size="${fs * 0.95}" font-weight="600">${esc(sp.g)}</text>`);
+            out.push(`<text x="${left + (p0 + p1) / 2}" y="${y + fs * 1.05}" text-anchor="middle" font-size="${fs * 0.95}" font-weight="600">${esc(T(sp.g))}</text>`);
           } else {
             const x = left - catLabelW - 4;
             out.push(`<path d="M${x + 4},${top + p0} L${x},${top + p0} L${x},${top + p1} L${x + 4},${top + p1}" fill="none" stroke="#777"/>`);
-            out.push(`<text transform="translate(${x - 5},${top + (p0 + p1) / 2}) rotate(-90)" text-anchor="middle" font-size="${fs * 0.95}" font-weight="600">${esc(sp.g)}</text>`);
+            out.push(`<text transform="translate(${x - 5},${top + (p0 + p1) / 2}) rotate(-90)" text-anchor="middle" font-size="${fs * 0.95}" font-weight="600">${esc(T(sp.g))}</text>`);
           }
         }
       }
@@ -325,11 +334,11 @@ const Charts = (() => {
         const dash = st.dashes && st.dashes[s.name] ? ` stroke-dasharray="${st.dashes[s.name]}"` : "";
         out.push(`<polyline points="${pts.map((p) => `${p[0]},${yScale(p[1])}`).join(" ")}" fill="none" stroke="${col}" stroke-width="${st.lineWidth}"${dash}/>`);
         for (const [x, v] of pts) {
-          out.push(marker(x, yScale(v), { ...st, pointShape: shapeOf(s.name) }, col, `${s.name}: ${fmt(v, valFmt)}`));
+          out.push(marker(x, yScale(v), { ...st, pointShape: shapeOf(s.name) }, col, `${T(s.name)}: ${fmt(v, valFmt)}`));
           out.push(valueLabel(x, yScale(v) - 7, v));
         }
       });
-      cats.forEach((c, i) => catLabel(out, xOf(i), top + plotH, c, rot, fs));
+      cats.forEach((c, i) => catLabel(out, xOf(i), top + plotH, T(c), rot, fs));
     } else if (type === "scatter") {
       out.push(`<g clip-path="url(#${uid}_clip)">`);
       series.forEach((s, j) => {
@@ -373,14 +382,14 @@ const Charts = (() => {
         : `<rect x="0" y="${-sq + 2}" width="${sq * 1.3}" height="${sq}" fill="${fillOf(l.name)}" fill-opacity="${Math.max(fo, 0.15)}" stroke="${strokeFor(l.color)}" stroke-width="${Math.max(sw, 0.8)}"/>`;
       if (st.legend === "right") {
         const x = W - legW + 10;
-        legendItems.forEach((l, i) => out.push(`<g transform="translate(${x},${top + 8 + i * (fs + 8) + fs})">${item(l)}<text x="${type === "line" ? sq * 1.4 + 6 : sq * 1.3 + 6}" y="0" font-size="${fs * 0.92}">${esc(l.name)}</text></g>`));
+        legendItems.forEach((l, i) => out.push(`<g transform="translate(${x},${top + 8 + i * (fs + 8) + fs})">${item(l)}<text x="${type === "line" ? sq * 1.4 + 6 : sq * 1.3 + 6}" y="0" font-size="${fs * 0.92}">${esc(l.text)}</text></g>`));
       } else {
         const y = st.legend === "top" ? titleH + fs : H - 8 - noteH;
-        let total = legendItems.reduce((a, l) => a + textW(l.name, fs * 0.92) + sq + 22, 0);
+        let total = legendItems.reduce((a, l) => a + textW(l.text, fs * 0.92) + sq + 22, 0);
         let x = Math.max(8, (W - total) / 2);
         for (const l of legendItems) {
-          out.push(`<g transform="translate(${x},${y})">${item(l)}<text x="${sq * 1.4 + 6}" y="0" font-size="${fs * 0.92}">${esc(l.name)}</text></g>`);
-          x += textW(l.name, fs * 0.92) + sq * 1.4 + 26;
+          out.push(`<g transform="translate(${x},${y})">${item(l)}<text x="${sq * 1.4 + 6}" y="0" font-size="${fs * 0.92}">${esc(l.text)}</text></g>`);
+          x += textW(l.text, fs * 0.92) + sq * 1.4 + 26;
         }
       }
     }
@@ -459,6 +468,6 @@ const Charts = (() => {
     else (spec.categories || []).forEach((c, i) => { const k = colorBy === "group" ? spec.catGroups[i] : String(c); if (!keys.includes(k)) keys.push(k); });
     return { keys, colorBy };
   }
-  return { render, toPNG, toSVG, keysOf, DEFAULT_STYLE, PALETTE, PATTERNS, BW_PATTERNS, BW_COLORS, SHAPES, niceTicks, bins };
+  return { render, toPNG, toSVG, keysOf, titleOf, fillVars, SP_TOKEN, DEFAULT_STYLE, PALETTE, PATTERNS, BW_PATTERNS, BW_COLORS, SHAPES, niceTicks, bins };
 })();
 if (typeof module !== "undefined") module.exports = Charts;

@@ -2,7 +2,7 @@
 // 介面
 // ============================================================================
 "use strict";
-const APP_VERSION = "1.3.3（2026-12-29）";
+const APP_VERSION = "1.4.0（2026-12-30）";
 const $ = (id) => document.getElementById(id);
 const escH = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function h(tag, attrs = {}, ...kids) {
@@ -91,6 +91,14 @@ const S = {
 };
 const blankSettings = () => ({ version: 1, filterCols: [], filters: {}, mniOverride: {}, markMap: {}, wearMap: {}, sexOverride: {}, molarExclude: {}, charts: {}, ui: {} });
 const sitePath = (p) => [S.site, p].filter(Boolean).join("/");
+// 顯示用的中文名稱（內部與設定檔仍用標準名稱）；滑鼠移到明細表的骨骼上可看清單原文
+const zhEl = (el) => (el ? Core.elementZh(S.cfg, el) : "");
+const zhBones = (raw, note, teeth) => Core.uniq(String(raw ?? "").split("、").map((x) => Core.boneZh(S.cfg, x, note, teeth)).filter(Boolean)).join("、");
+const zhSex = (s) => Core.SEX_ZH[s] || s;
+const ELCOL = { k: "骨骼部位", f: (v) => zhEl(v) };
+const boneCol = (teeth) => ({ k: "骨骼", render: (r) => h("span", { title: r.骨骼 ? `清單原文：${r.骨骼}` : "" }, zhBones(r.骨骼, r.備註, teeth)), text: (r) => zhBones(r.骨骼, r.備註, teeth) });
+const BONECOL = boneCol(false), JAWCOL = boneCol(true);   // JAWCOL：每一列都有牙齒的表（顱骨顯示為上顎骨）
+const isBoneCol = (c) => c === "骨骼" || c === (S.fieldMap || {}).骨骼;
 const resultsPath = (p) => sitePath("分析結果/" + p);
 const ui = (tab) => (S.settings.ui[tab] ||= {});
 
@@ -254,27 +262,28 @@ function unknownDialog() {
     const boneSel = (raw) => h("select", { "data-raw": raw },
       h("optgroup", { label: "新增為獨立部位" }, regions.map((rg) => h("option", { value: "new:" + rg, selected: rg === "其他" }, `新增：${rg}${rg === "其他" ? "（只計數）" : ""}`))),
       ...regions.filter((rg) => byRegion.has(rg)).map((rg) => h("optgroup", { label: `歸入既有部位（${rg}）` },
-        byRegion.get(rg).map((e) => h("option", { value: "to:" + e.標準名稱 }, `歸入 ${e.標準名稱}`)))));
+        byRegion.get(rg).map((e) => h("option", { value: "to:" + e.標準名稱 }, `歸入 ${zhEl(e.標準名稱)}（${e.標準名稱}）`)))));
     const sideSel = (raw) => h("select", { "data-side": raw }, [["UN", "UN（不明）"], ["L", "L"], ["R", "R"], ["Ax", "Ax（中軸）"], ["-", "-（未記錄）"]].map(([v, l]) => h("option", { value: v }, l)));
     body.innerHTML = "";
-    if (unk.bones.length) body.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "骨骼寫法"), h("th", { class: "num" }, "筆數"), h("th", {}, "常見物種"), h("th", {}, "處理方式"))),
+    if (unk.bones.length) body.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "骨骼寫法"), h("th", { class: "num" }, "筆數"), h("th", {}, "常見物種"), h("th", {}, "處理方式"), h("th", {}, "中文名稱（新增時用）"))),
       h("tbody", {}, unk.bones.map(([raw, e]) => h("tr", {}, h("td", {}, raw), h("td", { class: "num" }, String(e.n)),
-        h("td", { class: "small" }, [...e.sp].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${k}(${n})`).join("、")), h("td", {}, boneSel(raw)))))));
+        h("td", { class: "small" }, [...e.sp].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${k}(${n})`).join("、")), h("td", {}, boneSel(raw)),
+        h("td", {}, h("input", { type: "text", "data-zh": raw, value: Core.boneZh(S.cfg, raw) === raw ? "" : Core.boneZh(S.cfg, raw), placeholder: "例：肱骨", style: { width: "130px" } })))))));
     if (unk.sides.length) body.append(h("table", { style: { marginTop: "10px" } }, h("thead", {}, h("tr", {}, h("th", {}, "側別寫法"), h("th", { class: "num" }, "筆數"), h("th", {}, "歸入"))),
       h("tbody", {}, unk.sides.map(([raw, n]) => h("tr", {}, h("td", {}, raw), h("td", { class: "num" }, String(n)), h("td", {}, sideSel(raw)))))));
     $("unkLater").onclick = () => { dlg.close(); resolve(false); };
     $("unkOk").onclick = async () => {
-      const els = S.cfg.elements.map((e) => ({ 標準名稱: e.標準名稱, 別名: e.別名 || "", 骨骼區域: e.骨骼區域, 部位順序: e.部位順序, 側別MNI: e.側別MNI }));
+      const els = S.cfg.elements.map((e) => ({ 標準名稱: e.標準名稱, 中文名稱: e.中文名稱 || "", 別名: e.別名 || "", 骨骼區域: e.骨骼區域, 部位順序: e.部位順序, 側別MNI: e.側別MNI }));
       for (const sel of body.querySelectorAll("select[data-raw]")) {
         const raw = sel.dataset.raw, v = sel.value;
         if (v.startsWith("to:")) { const e = els.find((x) => x.標準名稱 === v.slice(3)); e.別名 = [e.別名, raw].filter(Boolean).join(";"); }
         else {
           const rg = v.slice(4);
           const ord = Math.max(0, ...els.filter((x) => x.骨骼區域 === rg).map((x) => Number(x.部位順序) || 0)) + 1;
-          els.push({ 標準名稱: raw, 別名: "", 骨骼區域: rg, 部位順序: ord, 側別MNI: "N" });
+          els.push({ 標準名稱: raw, 中文名稱: [...body.querySelectorAll("input[data-zh]")].find((x) => x.dataset.zh === raw)?.value.trim() || "", 別名: "", 骨骼區域: rg, 部位順序: ord, 側別MNI: "N" });
         }
       }
-      S.elementsCSV = Core.toCSV(["標準名稱", "別名", "骨骼區域", "部位順序", "側別MNI"], els).replace(/^﻿/, "");
+      S.elementsCSV = Core.toCSV(["標準名稱", "中文名稱", "別名", "骨骼區域", "部位順序", "側別MNI"], els).replace(/^﻿/, "");
       const sideRows = Object.entries(S.sideExtra || {}).map(([k, v]) => ({ 原始寫法: k, 歸入: v }));
       for (const sel of body.querySelectorAll("select[data-side]")) sideRows.push({ 原始寫法: sel.dataset.side, 歸入: sel.value });
       S.sideExtra = Object.fromEntries(sideRows.map((x) => [x.原始寫法, x.歸入]));
@@ -401,6 +410,12 @@ function applyFilters() {
   $("sideInfo").innerHTML = "篩<br>選" + (nf ? `<br><b title="${nf} 個篩選條件">${nf}</b>` : "");
   $("sideOpen").title = S.view.length === S.rows.length ? "展開資料篩選" : `展開資料篩選（目前使用 ${S.view.length}／${S.rows.length} 筆）`;
 }
+/** 篩選值的顯示文字：骨骼欄顯示中文，並附上清單原文 */
+function valText(col, v) {
+  if (v === "") return "（空白）";
+  if (!isBoneCol(col)) return v;
+  const z = Core.boneZh(S.cfg, v); return z === v ? v : `${z}（${v}）`;
+}
 function buildFilters() {
   const box = $("filters"); box.innerHTML = "";
   for (const col of S.settings.filterCols) {
@@ -412,7 +427,7 @@ function buildFilters() {
       h("input", { type: "checkbox", checked: !excl.has(v), onchange: (e) => {
         const s = new Set(S.settings.filters[col] || []); e.target.checked ? s.delete(v) : s.add(v);
         S.settings.filters[col] = [...s]; markDirty(); applyFilters(); renderTab();
-      } }), h("span", {}, v === "" ? "（空白）" : v), h("span", { class: "cnt" }, n))));
+      } }), h("span", {}, valText(col, v)), h("span", { class: "cnt" }, n))));
     const setAll = (on) => { S.settings.filters[col] = on ? [] : vals.map((x) => x[0]); markDirty(); applyFilters(); buildFilters(); renderTab(); };
     box.append(h("div", { class: "filter" },
       h("div", { class: "fhead" }, h("b", {}, col), h("span", {},
@@ -434,8 +449,8 @@ $("saveBtn").onclick = async () => {
   const out = [];
   out.push(["物種對照表.csv", Core.groupsToCSV(S.groups)]);
   const mrows = [];
-  for (const [sp, m] of Object.entries(S.settings.mniOverride)) for (const [el, v] of Object.entries(m)) mrows.push({ 物種: sp, 骨骼部位: el, 納入: v ? "Y" : "N" });
-  out.push(["MNI部位設定.csv", Core.toCSV(["物種", "骨骼部位", "納入"], mrows)]);
+  for (const [sp, m] of Object.entries(S.settings.mniOverride)) for (const [el, v] of Object.entries(m)) mrows.push({ 物種: sp, 骨骼部位: el, 中文名稱: zhEl(el), 納入: v ? "Y" : "N" });
+  out.push(["MNI部位設定.csv", Core.toCSV(["物種", "骨骼部位", "中文名稱", "納入"], mrows)]);
   const krows = [];
   for (const [it, m] of Object.entries(S.settings.markMap)) for (const [raw, cat] of Object.entries(m)) krows.push({ 項目: it, 原始寫法: raw, 歸入: cat });
   out.push(["表面痕歸類.csv", Core.toCSV(["項目", "原始寫法", "歸入"], krows)]);
@@ -507,13 +522,18 @@ function chartCard(key, specFn, opts = {}) {
   const types = opts.types || ["bar", "hbar"];
   const saved = S.settings.charts[key];
   const st = S.settings.charts[key] = Object.assign({}, Charts.DEFAULT_STYLE, { type: types[0] }, opts.defaults || {}, saved || {});
-  for (const k of ["colors", "patterns", "shapes", "dashes"]) st[k] = { ...(st[k] || {}) };
+  for (const k of ["colors", "patterns", "shapes", "dashes", "labels"]) st[k] = { ...(st[k] || {}) };
   if (!types.includes(st.type)) st.type = types[0];
   const box = h("div", { class: "chartbox" });
   const panel = h("div", { class: "stylepanel" });
   let spec = null, lastNames = "";
+  // 1.3.3 以前把自動產生的標題存成固定文字，切換物種後不會更新：認出這種標題並清掉，改由資料自動產生
+  if (opts.stale) opts.stale(st);
+  const toToken = (v) => (spec && spec.sp ? String(v).split(spec.sp).join(Charts.SP_TOKEN) : v);
+  let first = true;
   const draw = () => {
     spec = specFn(st.type, st);
+    if (first) { first = false; if (st.title) st.title = toToken(st.title); }
     box.innerHTML = Charts.render(spec, st);
     const names = seriesNames().join("\u0001");
     if (names !== lastNames) { lastNames = names; buildColors(); }
@@ -536,7 +556,7 @@ function chartCard(key, specFn, opts = {}) {
         PAT_OPTS.map(([v, l]) => h("option", { value: v, selected: (st.patterns[n] || "") === v }, l))));
       colorsBox.append(h("div", { class: "crow" },
         h("input", { type: "color", value: cur, oninput: (e) => { st.colors[n] = e.target.value; markDirty(); draw(); } }),
-        h("span", { class: "small cname", title: n }, n), h("div", { class: "cctl" }, ctl)));
+        labelIn(n), h("div", { class: "cctl" }, ctl)));
     });
   };
   const bwStyle = () => {
@@ -557,7 +577,15 @@ function chartCard(key, specFn, opts = {}) {
     markDirty(); buildPanel(); draw();
   };
   const field = (label, input, show = true) => (show ? h("div", { class: "f" }, h("span", {}, label), input) : null);
-  const txt = (k) => h("input", { type: "text", value: st[k] ?? "", placeholder: (spec && spec[k]) || "", oninput: (e) => { st[k] = e.target.value; markDirty(); draw(); } });
+  const txt = (k) => h("input", { type: "text", value: Charts.fillVars(st[k], spec), placeholder: (spec && spec[k]) || "", title: k === "title" ? "留空＝自動標題。自訂標題中的物種名稱會隨所選物種更新" : "留空＝自動", oninput: (e) => { st[k] = k === "title" ? toToken(e.target.value) : e.target.value; markDirty(); draw(); } });
+  const labelIn = (n) => h("input", { type: "text", class: "cname", value: st.labels[n] || "", placeholder: n, title: `圖上顯示的文字（留空＝${n}）`, oninput: (e) => { const v = e.target.value; if (v.trim()) st.labels[n] = v; else delete st.labels[n]; markDirty(); draw(); } });
+  // 圖例以外的類別與分組文字
+  const catLabelBox = () => {
+    if (!spec || !["bar", "hbar", "line"].includes(st.type)) return null;
+    const own = new Set(seriesNames());
+    const names = Core.uniq([...(spec.catGroups || []), ...(spec.categories || [])].map(String)).filter((n) => !own.has(n));
+    return names.length ? h("details", {}, h("summary", { class: "small" }, `修改類別文字（${names.length}）`), h("div", { class: "catlabels" }, names.map((n) => labelIn(n)))) : null;
+  };
   const numIn = (k, step = 1, w = 70) => h("input", { type: "number", step, value: st[k] ?? "", style: { width: w + "px" }, oninput: (e) => { st[k] = e.target.value === "" ? "" : e.target.value; markDirty(); draw(); } });
   const chk = (k, label) => h("label", { class: "small" }, h("input", { type: "checkbox", checked: !!st[k], onchange: (e) => { st[k] = e.target.checked; markDirty(); draw(); } }), " " + label);
   const range = (k, min, max, step) => {
@@ -577,9 +605,9 @@ function chartCard(key, specFn, opts = {}) {
         field("標題", txt("title")), field("X 軸標題", txt("xLabel")), field("Y 軸標題", txt("yLabel")),
         field("寬 × 高", h("span", {}, numIn("width", 10, 64), " × ", numIn("height", 10, 64))),
         field("字級", numIn("fontSize", 1, 56))),
-      h("div", { class: "sec" }, h("div", { class: "small", style: { marginBottom: "4px" } }, t === "scatter" ? "顏色與點形狀" : "顏色與填滿圖樣"),
+      h("div", { class: "sec" }, h("div", { class: "small", style: { marginBottom: "4px" } }, (t === "scatter" ? "顏色、圖例文字與點形狀" : "顏色、圖例文字與填滿圖樣") + "（文字可直接修改）"),
         isBar ? field("上色依據", sel("colorBy", [["", "預設"], ["series", "系列"], ...(spec && spec.catGroups ? [["group", "第一級分組"]] : []), ["category", "每個類別"]])) : null,
-        colorsBox,
+        colorsBox, catLabelBox(),
         h("div", { class: "row", style: { marginTop: "6px" } },
           h("button", { class: "mini", onclick: bwStyle, title: "黑／灰色＋不同圖樣（點形狀、線條），適合黑白印刷" }, "黑白印刷樣式"),
           h("button", { class: "mini", onclick: () => { st.colors = {}; st.patterns = {}; st.shapes = {}; st.dashes = {}; markDirty(); buildPanel(); draw(); } }, "恢復預設配色")),
@@ -650,7 +678,7 @@ function openExport(spec, st, key) {
   document.querySelectorAll("input[name=pmode]").forEach((r) => (r.onchange = setUnits));
   document.querySelectorAll("input[name=pfmt]").forEach((r) => (r.onchange = info));
   ["pW", "pH", "pDpi", "pScale"].forEach((id) => ($(id).oninput = info));
-  $("pName").value = `${safeName(S.site || "data")}_${safeName(st.title || key)}_${today()}`;
+  $("pName").value = `${safeName(S.site || "data")}_${safeName(Charts.titleOf(spec, st) || key)}_${today()}`;
   setUnits();
   $("pCancel").onclick = () => dlg.close();
   $("pGo").onclick = async () => {
@@ -680,8 +708,15 @@ function speciesSelect(tab, def) {
   const u = ui(tab); const opts = speciesOptions();
   if (!u.sp || !opts.includes(u.sp)) { const d = Core.resolveSpecies(S.cfg, S.groups, def); u.sp = opts.includes(d) ? d : opts[0]; }   // 只選篩選後仍有資料的物種
   return h("span", { class: "ctl" }, "物種 ", h("select", { onchange: (e) => { u.sp = e.target.value; markDirty(); renderTab(); } },
-    opts.map((n) => { const zh = S.cfg.aliases.find((a) => a.資料名稱 === n); return h("option", { value: n, selected: n === u.sp }, zh && zh.中文名 !== n ? `${n}（${zh.中文名}）` : n); })));
+    opts.map((n) => h("option", { value: n, selected: n === u.sp }, spZh(n)))));
 }
+/** 1.3.3 以前存下的自動標題（物種名稱＋固定文字）與 Y 軸標題 */
+const staleTitle = (tails, yLabels) => (st) => {
+  const t = String(st.title || "");
+  if (tails.some((x) => t.endsWith(" " + x) && S.groups.some((g) => g.name === t.slice(0, -x.length - 1)))) st.title = "";
+  if (yLabels.includes(st.yLabel)) st.yLabel = "";
+};
+const spZh = (n) => { const a = S.cfg.aliases.find((x) => x.資料名稱 === n); return a && a.中文名 !== n ? `${n}（${a.中文名}）` : n; };
 function segs(options, cur, onPick) {
   return h("span", { class: "segs" }, options.map(([v, l]) => h("button", { class: v === cur ? "on" : "", onclick: () => onPick(v) }, l)));
 }
@@ -723,7 +758,7 @@ function filterBanner() {
     const ex = new Set(S.settings.filters[c]), all = Core.uniq(S.rows.map((r) => r[c] ?? "")).sort((a, b) => String(a).localeCompare(String(b), "zh-Hant"));
     const on = all.filter((v) => !ex.has(v)), off = all.filter((v) => ex.has(v));
     if (!off.length) return null;
-    const list = (vs) => vs.slice(0, 8).map((v) => v || "（空白）").join("、") + (vs.length > 8 ? ` 等 ${vs.length} 項` : "");
+    const list = (vs) => vs.slice(0, 8).map((v) => valText(c, v)).join("、") + (vs.length > 8 ? ` 等 ${vs.length} 項` : "");
     return on.length <= off.length ? `${c}＝${on.length ? list(on) : "（全部取消）"}` : `${c} 排除 ${list(off)}`;
   }).filter(Boolean);
   return h("div", { class: "filterbar" }, h("b", {}, "已套用篩選："), parts.join("；"), `（${S.view.length.toLocaleString()} / ${S.rows.length.toLocaleString()} 筆）`);
@@ -731,7 +766,7 @@ function filterBanner() {
 /** 目前分頁用到的物種中，名稱需要提醒者 */
 function nameNotes(tab) {
   if (tab === "help" || (tab === "fauna" && ui("fauna").level !== "物種")) return [];
-  const rows = SP_TABS.includes(tab) ? S.view.filter((r) => r._sp === ui(tab).sp) : S.view;
+  const rows = SP_TABS.includes(tab) ? S.view.filter((r) => (tab === "marks" && ui("marks").mode === "cmp" ? (ui("marks").cmpSp || []).includes(r._sp) : r._sp === ui(tab).sp)) : S.view;
   return Core.speciesNotes(Core.uniq(rows.map((r) => r.物種)));
 }
 /** 長表套用篩選後的說明（年齡、臼齒） */
@@ -908,14 +943,14 @@ RENDER.mni = (body) => {
   const zs = (s) => (r) => r[s].zoned + "/" + r[s].n;
   const detCols = [
     { k: "納入", render: (r) => h("input", { type: "checkbox", checked: r.納入, onchange: (e) => toggle(r.骨骼部位, e.target.checked) }), text: (r) => (r.納入 ? "Y" : "N") },
-    { k: "骨骼部位" }, { k: "預設", f: (v, r) => (r.預設 ? "Y" : "N") },
-    { k: "L件", label: "L 件", render: (r) => String(r.L.n), num: true, cls: (r) => (r.納入 && r.L.n === sideMax ? "star" : "") },
-    { k: "R件", label: "R 件", render: (r) => String(r.R.n), num: true, cls: (r) => (r.納入 && r.R.n === sideMax ? "star" : "") },
-    { k: "L區", label: "L 區位MNE", render: (r) => String(r.L.mne), num: true, cls: (r) => (r.納入 && r.L.mne === zoneMax ? "star" : "") },
-    { k: "R區", label: "R 區位MNE", render: (r) => String(r.R.mne), num: true, cls: (r) => (r.納入 && r.R.mne === zoneMax ? "star" : "") },
-    { k: "Lz", label: "L 有區位/件", render: zs("L"), num: true }, { k: "Rz", label: "R 有區位/件", render: zs("R"), num: true },
+    ELCOL, { k: "預設", f: (v, r) => (r.預設 ? "Y" : "N") },
+    { k: "L件", label: "左側件數", render: (r) => String(r.L.n), num: true, cls: (r) => (r.納入 && r.L.n === sideMax ? "star" : "") },
+    { k: "R件", label: "右側件數", render: (r) => String(r.R.n), num: true, cls: (r) => (r.納入 && r.R.n === sideMax ? "star" : "") },
+    { k: "L區", label: "左側區位MNE", render: (r) => String(r.L.mne), num: true, cls: (r) => (r.納入 && r.L.mne === zoneMax ? "star" : "") },
+    { k: "R區", label: "右側區位MNE", render: (r) => String(r.R.mne), num: true, cls: (r) => (r.納入 && r.R.mne === zoneMax ? "star" : "") },
+    { k: "Lz", label: "左側 有區位/件", render: zs("L"), num: true }, { k: "Rz", label: "右側 有區位/件", render: zs("R"), num: true },
   ];
-  if (u.showZones) detCols.push({ k: "zones", label: "標本區位（流水號:區位）", render: (r) => ["L", "R"].filter((s) => r[s].specimens.length).map((s) => `${s} ▸ ` + r[s].specimens.map((x) => `${x.id}:${x.zones}`).join(" | ")).join("　") });
+  if (u.showZones) detCols.push({ k: "zones", label: "標本區位（流水號:區位）", render: (r) => ["L", "R"].filter((s) => r[s].specimens.length).map((s) => `${s === "L" ? "左" : "右"} ▸ ` + r[s].specimens.map((x) => `${x.id}:${x.zones}`).join(" | ")).join("　") });
   const detTbl = makeTable(detCols, det, { name: `${S.site}_MNI_${u.sp}`, title: `${u.sp}：部位明細`,
     rowClass: (r) => [r.納入 !== r.預設 ? "mod" : "", r.納入 ? "" : "off"].join(" ") });
   const detCard = card(null,
@@ -950,8 +985,8 @@ RENDER.elements = (body) => {
   const inclChk = (r) => h("input", { type: "checkbox", title: "納入計算與圖表", checked: !hidden.has(r.骨骼部位), onchange: (e) => setHidden(r.骨骼部位, e.target.checked) });
   const offRows = (list) => list.filter((x) => hidden.has(x.骨骼部位)).map((x) => ({ ...x, _off: true }));
   const offCls = (r) => (r._off ? "off" : "");
-  const pctOrBlank = (k) => ({ k, f: (v, r) => (r._off ? "" : fmtPct(v)), num: true });
-  const exclNote = hidden.size ? h("div", { class: "notice" }, `已排除：${[...hidden].join("、")}（不列入合計、百分比與圖表）`,
+  const pctOrBlank = (k, label) => ({ k, label, f: (v, r) => (r._off ? "" : fmtPct(v)), num: true });
+  const exclNote = hidden.size ? h("div", { class: "notice" }, `已排除：${[...hidden].map(zhEl).join("、")}（不列入合計、百分比與圖表）`,
     h("button", { class: "mini", style: { marginLeft: "8px" }, onclick: () => { u.hidden[sp] = []; markDirty(); renderTab(); } }, "全部納入")) : null;
   let tbl, chartOpts, ch, extra = null;
   if (u.mode === "region") {
@@ -966,26 +1001,26 @@ RENDER.elements = (body) => {
           h("button", { class: "mini", onclick: () => { xs.forEach((x) => hidden.add(x.骨骼部位)); u.hidden[sp] = [...hidden]; markDirty(); renderTab(); } }, "全不選")),
         xs.map((x) => h("label", { style: { display: "flex", gap: "6px", fontSize: "13px" } },
           h("input", { type: "checkbox", checked: !hidden.has(x.骨骼部位), onchange: (e) => setHidden(x.骨骼部位, e.target.checked) }),
-          h("span", {}, x.骨骼部位), h("span", { class: "muted", style: { marginLeft: "auto" } }, String(x.加總))))))));
+          h("span", {}, zhEl(x.骨骼部位)), h("span", { class: "muted", style: { marginLeft: "auto" } }, String(x.加總))))))));
     chartOpts = h("div", { class: "row small" }, "數值 ", h("select", { onchange: (e) => { u.value = e.target.value === "整體百分比" ? "整體百分比" : "加總"; markDirty(); renderTab(); } }, ["加總", "整體百分比"].map((v) => h("option", { selected: u.value === v }, v))));
     const vk = u.value === "加總" ? "加總" : "整體百分比";
     ch = chartCard("elements_region", (type) => ({ type, categories: res.regions.map((x) => x.骨骼區域), defaultColorBy: "category", valueFormat: vk === "加總" ? "int" : "pct",
-      series: [{ name: vk, values: res.regions.map((x) => x[vk]) }], title: `${sp} 骨骼區域`, yLabel: vk === "加總" ? "NISP" : "百分比" }), { types: ["bar", "hbar"] });
+      series: [{ name: vk, values: res.regions.map((x) => x[vk]) }], sp, title: `${sp} 骨骼區域`, yLabel: vk === "加總" ? "NISP" : "百分比" }), { types: ["bar", "hbar"] });
   } else if (u.mode === "noside") {
-    tbl = makeTable([{ k: "納入", render: (r) => inclChk(r), text: (r) => (r._off ? "排除" : "") }, { k: "骨骼區域" }, { k: "骨骼部位" }, { k: "加總", f: "int" }, pctOrBlank("區域百分比"), pctOrBlank("整體百分比")],
+    tbl = makeTable([{ k: "納入", render: (r) => inclChk(r), text: (r) => (r._off ? "排除" : "") }, { k: "骨骼區域" }, ELCOL, { k: "加總", f: "int" }, pctOrBlank("區域百分比"), pctOrBlank("整體百分比")],
       res.noSide.concat(offRows(full.noSide)), { total: { 骨骼區域: "合計", 加總: res.total, 整體百分比: 1 }, name: `${S.site}_骨骼部位_${sp}`, rowClass: offCls });
     chartOpts = h("div", { class: "row small" },
       "數值 ", h("select", { onchange: (e) => { u.value = e.target.value; markDirty(); renderTab(); } }, ["加總", "整體百分比", "區域百分比"].map((v) => h("option", { selected: u.value === v }, v))),
       h("span", { class: "muted" }, "同一區域預設同色；表格「納入」欄取消勾選可排除該部位（例如牙齒）。"));
     const els = res.noSide;
-    ch = chartCard("elements_noside", (type) => ({ type, categories: els.map((x) => x.骨骼部位), catGroups: els.map((x) => x.骨骼區域), defaultColorBy: "group",
+    ch = chartCard("elements_noside", (type) => ({ type, categories: els.map((x) => zhEl(x.骨骼部位)), catGroups: els.map((x) => x.骨骼區域), defaultColorBy: "group",
       series: [{ name: u.value, values: els.map((x) => x[u.value]) }], valueFormat: u.value === "加總" ? "int" : "pct",
-      title: `${sp} 骨骼部位分布`, yLabel: u.value === "加總" ? "NISP" : u.value }), { types: ["bar", "hbar"] });
+      sp, title: `${sp} 骨骼部位分布`, yLabel: u.value === "加總" ? "NISP" : u.value }), { types: ["bar", "hbar"] });
   } else {
-    tbl = makeTable([{ k: "納入", render: (r) => inclChk(r), text: (r) => (r._off ? "排除" : "") }, { k: "骨骼區域" }, { k: "骨骼部位" }, { k: "L", label: "左 L", f: "int" }, { k: "R", label: "右 R", f: "int" },
-      { k: "合計", label: "左右合計", f: "int" }, pctOrBlank("L百分比"), pctOrBlank("R百分比")], res.sides.concat(offRows(full.sides)),
+    tbl = makeTable([{ k: "納入", render: (r) => inclChk(r), text: (r) => (r._off ? "排除" : "") }, { k: "骨骼區域" }, ELCOL, { k: "L", label: "左側", f: "int" }, { k: "R", label: "右側", f: "int" },
+      { k: "合計", label: "左右合計", f: "int" }, pctOrBlank("L百分比", "左側百分比"), pctOrBlank("R百分比", "右側百分比")], res.sides.concat(offRows(full.sides)),
     { total: { 骨骼區域: "合計", L: res.totL, R: res.totR, 合計: res.totL + res.totR, L百分比: 1, R百分比: 1 }, name: `${S.site}_骨骼部位左右_${sp}`, rowClass: offCls,
-      title: `只列有左／右紀錄的部位；不分側（Ax、-、UN）共 ${res.nonLR} 件未列入` });
+      title: `只列有左／右紀錄的部位；中軸或沒有側別紀錄者共 ${res.nonLR} 件未列入` });
     chartOpts = h("div", { class: "row small" }, "側別 ",
       [["L", "左側"], ["R", "右側"]].map(([k, l]) => h("label", {}, h("input", { type: "checkbox", checked: u.sides.includes(k), onchange: (e) => {
         u.sides = e.target.checked ? ["L", "R"].filter((x) => u.sides.includes(x) || x === k) : u.sides.filter((x) => x !== k); markDirty(); renderTab(); } }), " " + l)),
@@ -993,11 +1028,13 @@ RENDER.elements = (body) => {
       h("span", { class: "muted" }, "同側預設同色，左右並列；第一級分組標在軸下。"));
     const els = res.sides;
     const pctMode = u.sideValue !== "件數";
-    ch = chartCard("elements_side", (type) => ({ type, categories: els.map((x) => x.骨骼部位), catGroups: els.map((x) => x.骨骼區域), defaultColorBy: "series",
-      series: u.sides.map((sd) => ({ name: sd === "L" ? "左 L" : "右 R", values: els.map((x) => (pctMode ? x[sd + "百分比"] : x[sd])) })), valueFormat: pctMode ? "pct" : "int",
-      title: `${sp} 骨骼部位（左右對照）`, yLabel: pctMode ? "佔同側百分比" : "NISP" }), { types: ["bar", "hbar"] });
+    ch = chartCard("elements_side", (type) => ({ type, categories: els.map((x) => zhEl(x.骨骼部位)), catGroups: els.map((x) => x.骨骼區域), defaultColorBy: "series",
+      series: u.sides.map((sd) => ({ name: sd === "L" ? "左側" : "右側", values: els.map((x) => (pctMode ? x[sd + "百分比"] : x[sd])) })), valueFormat: pctMode ? "pct" : "int",
+      sp, title: `${sp} 骨骼部位（左右對照）`, yLabel: pctMode ? "佔同側百分比" : "NISP" }), { types: ["bar", "hbar"] });
   }
-  body.append(card(null, top, exclNote), u.mode === "region" ? h("div", { class: "split" }, card(null, tbl), extra) : card(null, tbl), card("圖表", chartOpts, ch));
+  const byNote = S.view.filter((r) => r._sp === sp && r._elByNote).length;
+  const noteInfo = byNote ? h("div", { class: "muted", style: { marginTop: "6px" } }, `有 ${byNote} 筆顱骨因備註寫明上顎或齒位，計入上顎骨（逐筆列在「物種相」頁的處理紀錄）。`) : null;
+  body.append(card(null, top, noteInfo, exclNote), u.mode === "region" ? h("div", { class: "split" }, card(null, tbl), extra) : card(null, tbl), card("圖表", chartOpts, ch));
 };
 
 // ===== 性別 =====
@@ -1007,18 +1044,18 @@ RENDER.sex = (body) => {
   const sp = u.sp; const ov = S.settings.sexOverride;
   const res = Core.sex(S.view, S.cfg, sp, ov);
   const tot = { 性別: "合計", 上顎: Core.sum(res.table, (x) => x.上顎), 下顎: Core.sum(res.table, (x) => x.下顎), 不明: Core.sum(res.table, (x) => x.不明), 合計: Core.sum(res.table, (x) => x.合計) };
-  const sumTbl = makeTable([{ k: "性別" }, { k: "上顎", f: "int" }, { k: "下顎", f: "int" }, { k: "不明", label: "上下顎不明", f: "int" }, { k: "合計", f: "int" }], res.table, { total: tot, name: `${S.site}_性別_${sp}`, title: "性別結構（只計採計者，每筆紀錄算 1）" });
+  const sumTbl = makeTable([{ k: "性別", f: (v) => zhSex(v) }, { k: "上顎", f: "int" }, { k: "下顎", f: "int" }, { k: "不明", label: "上下顎不明", f: "int" }, { k: "合計", f: "int" }], res.table, { total: tot, name: `${S.site}_性別_${sp}`, title: "性別結構（只計採計者，每筆紀錄算 1）" });
   const setOv = (id, k, v, auto) => { ov[id] ||= {}; if (v === auto) delete ov[id][k]; else ov[id][k] = v; if (!Object.keys(ov[id]).length) delete ov[id]; markDirty(); renderTab(); };
   const detTbl = makeTable([
     { k: "採計", render: (r) => h("input", { type: "checkbox", checked: r.採計, onchange: (e) => setOv(r.流水號, "採計", e.target.checked, r.自動採計) }), text: (r) => (r.採計 ? "Y" : "N") },
-    { k: "流水號" }, { k: "骨骼" }, { k: "側" }, { k: "備註" }, { k: "判定詞" },
-    { k: "性別", render: (r) => h("select", { onchange: (e) => setOv(r.流水號, "性別", e.target.value, r.性別) }, Core.SEX_ROWS.concat(r.性別 === "矛盾" ? ["矛盾"] : []).map((s) => h("option", { selected: s === r.性別_用 }, s))), text: (r) => r.性別_用 },
+    { k: "流水號" }, BONECOL, { k: "側" }, { k: "備註" }, { k: "判定詞" },
+    { k: "性別", render: (r) => h("select", { onchange: (e) => setOv(r.流水號, "性別", e.target.value, r.性別) }, Core.SEX_ROWS.concat(r.性別 === "矛盾" ? ["矛盾"] : []).map((s) => h("option", { value: s, selected: s === r.性別_用 }, zhSex(s)))), text: (r) => zhSex(r.性別_用) },
     { k: "上下顎", render: (r) => h("select", { onchange: (e) => setOv(r.流水號, "上下顎", e.target.value, r.上下顎) }, ["上顎", "下顎", "不明"].map((s) => h("option", { selected: s === r.上下顎_用 }, s))), text: (r) => r.上下顎_用 },
     { k: "犬齒依據" }, { k: "同個體註記", label: "同個體" }, { k: "不採計原因" },
   ], res.detail, { name: `${S.site}_性別明細_${sp}`, title: "判定明細（可修改採計、性別、上下顎；黃色＝已修改）", rowClass: (r) => [r.已修改 ? "mod" : "", r.採計 ? "" : "off"].join(" ") });
-  const ch = chartCard("sex", (type) => ({ type, categories: res.table.map((x) => x.性別), valueFormat: "int",
+  const ch = chartCard("sex", (type) => ({ type, categories: res.table.map((x) => zhSex(x.性別)), valueFormat: "int", sp, title: `${sp} 性別結構`, yLabel: "件數",
     series: ["上顎", "下顎", "不明"].filter((k) => res.table.some((x) => x[k])).map((k) => ({ name: k, values: res.table.map((x) => x[k]) })) }),
-  { types: ["bar", "hbar"], defaults: { title: `${sp} 性別結構`, yLabel: "件數", stacked: true } });
+  { types: ["bar", "hbar"], defaults: { stacked: true }, stale: staleTitle(["性別結構"], ["件數"]) });
   body.append(card(null, top, Object.keys(ov).length ? h("button", { class: "mini", style: { marginTop: "6px" }, onclick: () => { if (confirm("清除所有性別判定的修改？")) { S.settings.sexOverride = {}; markDirty(); renderTab(); } } }, "清除所有修改") : null),
     card(null, sumTbl), card("圖表", ch), card(null, detTbl));
 };
@@ -1054,7 +1091,7 @@ async function longsFor(sp) {
 RENDER.age = async (body) => {
   const u = ui("age");
   const top = h("div", { class: "row" }, speciesSelect("age", "Sus"));
-  const sp = u.sp; u.jaw ||= "全部"; u.teeth ||= [...Core.MAIN_TEETH]; u.value ||= "件數"; u.sys ||= "Simplified-B";
+  const sp = u.sp; u.jaw ||= "全部"; u.teeth ||= [...Core.MAIN_TEETH]; u.value ||= "件數"; u.sys ||= "Simplified-B"; u.axis ||= "age";
   body.append(card(null, top, h("div", { class: "muted" }, "讀取長表…")));
   const longs = await longsFor(sp);
   body.innerHTML = "";
@@ -1076,6 +1113,12 @@ RENDER.age = async (body) => {
   for (const r of rows) { r.自訂 = r.年齡分級 || ""; r._自訂 = { cls: r.自訂 || null, note: r.自訂 ? "" : /年齡分級不一致/.test(r.檢查) ? "年齡分級不一致" : "沒有年齡分級" }; }
   const OWN = Core.ownSystem(rows.map((r) => r.自訂), u.ownOrder || "");
   const sysArg = isOwn ? OWN : u.sys;
+  // 使用者自訂的年齡組名稱（依系統分開存，所有物種共用）；只改顯示，不影響判定
+  const names = u.names ||= {};
+  const nm = (sys, c) => (names[sys] && names[sys][c]) || c;
+  const setName = (sys, c, v) => { const t = (names[sys] ||= {}); if (v.trim() && v.trim() !== c) t[c] = v.trim(); else delete t[c]; if (!Object.keys(t).length) delete names[sys]; markDirty(); renderTab(); };
+  const autoLab = (LS, c) => (!LS.ages[c] || u.axis === "group" ? c : u.axis === "both" ? `${c}（${LS.ages[c]}）` : LS.ages[c]);
+  const labOf = (sys, LS, c) => (names[sys] && names[sys][c]) || autoLab(LS, c);
   const assigned = rows.map((r) => r[u.sys]).filter(Boolean);
   const summ = Core.lemoineSummary(assigned, sysArg);
   const unres = rows.length - assigned.length;
@@ -1096,8 +1139,11 @@ RENDER.age = async (body) => {
 
   // --- 年齡組統計
   const L = isOwn ? OWN : Core.LEMOINE[u.sys];
-  const stbl = makeTable([{ k: "年齡組" }, ...(isOwn ? [] : [{ k: "年齡估計" }]), { k: "件數", f: "int" }, { k: "死亡率", label: "死亡率（%）", f: "pct" }, { k: "存活率", label: "存活率（%）", f: "pct" }],
-    summ.rows, { total: { 年齡組: "合計", 件數: summ.n, 死亡率: 1 }, name: `${S.site}_年齡組_${sysName}_${sp}`, title: `${sysName}（判定 ${summ.n} 件；${isOwn ? "沒有年齡分級" : "無法判定"} ${unres} 件）` });
+  const named = !!names[u.sys];
+  const nameCol = { k: "自訂名稱", render: (r) => r._total ? "" : h("input", { type: "text", value: (names[u.sys] || {})[r.年齡組] || "", placeholder: autoLab(L, r.年齡組), title: "留空＝自動名稱", style: { width: "120px" }, onchange: (e) => setName(u.sys, r.年齡組, e.target.value) }),
+    text: (r) => (names[u.sys] || {})[r.年齡組] || "" };
+  const stbl = makeTable([{ k: "年齡組" }, nameCol, ...(isOwn ? [] : [{ k: "年齡估計" }]), { k: "件數", f: "int" }, { k: "死亡率", label: "死亡率（%）", f: "pct" }, { k: "存活率", label: "存活率（%）", f: "pct" }],
+    summ.rows, { total: { 年齡組: "合計", _total: true, 件數: summ.n, 死亡率: 1 }, name: `${S.site}_年齡組_${sysName}_${sp}`, title: `${sysName}（判定 ${summ.n} 件；${isOwn ? "沒有年齡分級" : "無法判定"} ${unres} 件）` });
   const snote = isOwn
     ? h("div", { class: "muted", style: { marginTop: "6px" } },
       h("div", {}, "使用清單中的「年齡分級」欄（記錄者自己的分級），不經 Lemoine 判定。同一列（同一流水號、同上下顎）的年齡分級不一致時不列入。存活率＝100% 減去累計死亡率，所以分級順序必須由年輕到年老："),
@@ -1106,6 +1152,8 @@ RENDER.age = async (body) => {
     : h("div", { class: "muted", style: { marginTop: "6px" } },
       "判定方式（Lemoine et al. 2014 §3.2）：每顆牙依分數對照 Table 3 找出可能的年齡組，同一列（同一流水號、同上下顎）各齒可能組別的眾數若唯一，即為該列的年齡組；否則不列入該系統。存活率＝100% 減去累計死亡率。上顎與下顎依各自的範圍判定；上下顎不明者兩者皆可。",
       hasOwn ? "清單另有「年齡分級」欄，可在上方選「自訂」改用記錄者自己的分級。" : "");
+  const nnote = h("div", { class: "row small muted", style: { marginTop: "6px" } }, "在「自訂名稱」欄輸入名稱（例如 幼年、成年），圖表與表格就會改用這個名稱；留空＝自動名稱。只改顯示，不影響判定，也不會合併組別。",
+    named ? h("button", { class: "mini", onclick: () => { delete names[u.sys]; markDirty(); renderTab(); } }, "恢復自動名稱") : null);
   // --- 自訂年齡分級 × Lemoine 年齡組 對照（幫助判讀原始分級相當於哪個年齡）
   let xtab = null;
   if (hasOwn) {
@@ -1118,7 +1166,7 @@ RENDER.age = async (body) => {
     xtab = h("details", { open: u.xtabOpen ? true : null, ontoggle: (e) => { u.xtabOpen = e.target.open; } },
       h("summary", {}, `年齡分級 × ${lemSys} 對照（列＝記錄者的年齡分級）`),
       h("div", { class: "row small", style: { margin: "6px 0" } }, "對照系統 ", segs(Core.SYSTEMS.map((x) => [x, x]), lemSys, (v) => { u.lemCmp = v; if (!isOwn) u.sys = v; markDirty(); renderTab(); })),
-      makeTable([{ k: "年齡分級" }, ...LL.order.map((k) => ({ k, label: u.ageLabels ? `${k} (${LL.ages[k]})` : k, f: "int" })), { k: "無法判定", f: "int" }, { k: "合計", f: "int" }], xr,
+      makeTable([{ k: "年齡分級", f: (v) => nm("自訂", v) }, ...LL.order.map((k) => ({ k, label: labOf(lemSys, LL, k), f: "int" })), { k: "無法判定", f: "int" }, { k: "合計", f: "int" }], xr,
         { name: `${S.site}_年齡分級對照_${lemSys}_${sp}`, maxHeight: "300px" }));
   }
 
@@ -1165,24 +1213,25 @@ RENDER.age = async (body) => {
   const chartOpts = h("div", { class: "row small" },
     "分組比較 ", h("select", { onchange: (e) => { u.compare = e.target.value; markDirty(); renderTab(); } }, [h("option", { value: "" }, "（不分組）"), ...cmpCols.map((c) => h("option", { selected: gcol === c }, c))]),
     gcol ? h("span", {}, "　每組至少 ", h("input", { type: "number", min: 1, value: u.minN || 1, style: { width: "56px" }, onchange: (e) => { u.minN = e.target.value; markDirty(); renderTab(); } }), " 件") : null,
-    h("label", {}, h("input", { type: "checkbox", checked: !!u.ageLabels, onchange: (e) => { u.ageLabels = e.target.checked; markDirty(); renderTab(); } }), " 類別標籤加上年齡"),
+    isOwn ? null : h("span", {}, "　X 軸類別 ", h("select", { onchange: (e) => { u.axis = e.target.value; markDirty(); renderTab(); } }, [["age", "年齡估計"], ["group", "年齡組"], ["both", "年齡組＋年齡估計"]].map(([v, l]) => h("option", { value: v, selected: u.axis === v }, l)))),
     h("span", { class: "muted" }, "折線圖＝存活曲線（由出生 100% 降到 0%）；長條圖＝各年齡組死亡率。"));
-  const lab = (c) => (u.ageLabels && L.ages[c] ? `${c} (${L.ages[c]})` : c);
+  const lab = (c) => labOf(u.sys, L, c);
+  const xTitle = isOwn ? "年齡分級" : u.axis === "group" || named ? "年齡組" : "年齡估計";
   const sets = gcol ? groupsCmp.map((x) => ({ name: `${x.g}（n=${x.summ.n}）`, summ: x.summ })) : [{ name: `${sp}（n=${summ.n}）`, summ }];
-  const ageNotes = isOwn ? [`年齡組為記錄者自己的年齡分級（${OWN.order.join("、")}），未經 Lemoine et al. (2014) 判定。`] : [];
+  const ageNotes = isOwn ? [`年齡組為記錄者自己的年齡分級（${OWN.order.map((c) => (nm("自訂", c) === c ? c : `${c}＝${nm("自訂", c)}`)).join("、")}），未經 Lemoine et al. (2014) 判定。`] : [];
   const survChart = chartCard("age_surv", (type) => {
-    if (type === "line") return { type, title: `${sp} 存活曲線（${sysName}）`, yLabel: "存活率", valueFormat: "pct", yFixed: [0, 1], notes: ageNotes,
+    if (type === "line") return { type, sp, title: `${sp} 存活曲線（${sysName}）`, xLabel: xTitle, yLabel: "存活率", valueFormat: "pct", yFixed: [0, 1], notes: ageNotes,
       categories: ["出生", ...L.order.map(lab)], series: sets.map((x) => ({ name: x.name, values: [1, ...x.summ.rows.map((r) => r.存活率)] })) };
-    return { type, title: `${sp} 死亡率（${sysName}）`, yLabel: "死亡率", valueFormat: "pct", notes: ageNotes, categories: L.order.map(lab), series: sets.map((x) => ({ name: x.name, values: x.summ.rows.map((r) => r.死亡率) })) };
+    return { type, sp, title: `${sp} 死亡率（${sysName}）`, xLabel: xTitle, yLabel: "死亡率", valueFormat: "pct", notes: ageNotes, categories: L.order.map(lab), series: sets.map((x) => ({ name: x.name, values: x.summ.rows.map((r) => r.死亡率) })) };
   }, { types: ["line", "bar"], defaults: { pointSize: 4, lineWidth: 2, fill: false, legend: "right" } });
-  const cmpTbl = gcol && groupsCmp.length ? makeTable([{ k: "組" }, { k: "n", f: "int" }, ...L.order.flatMap((c) => [{ k: "m" + c, label: `${c} 死亡率`, f: "pct" }, { k: "s" + c, label: `${c} 存活率`, f: "pct" }])],
+  const cmpTbl = gcol && groupsCmp.length ? makeTable([{ k: "組" }, { k: "n", f: "int" }, ...L.order.flatMap((c) => [{ k: "m" + c, label: `${lab(c)} 死亡率`, f: "pct" }, { k: "s" + c, label: `${lab(c)} 存活率`, f: "pct" }])],
     groupsCmp.map((x) => { const o = { 組: x.g, n: x.summ.n }; x.summ.rows.forEach((r) => { o["m" + r.年齡組] = r.死亡率; o["s" + r.年齡組] = r.存活率; }); return o; }),
     { name: `${S.site}_年齡組分組_${sysName}_${sp}`, title: `依「${gcol}」分組`, maxHeight: "300px" }) : null;
 
   // --- 年齡結構表
-  const sysCol = (sys) => ({ k: sys, label: sys === "Specific" ? "Specific" : sys === "自訂" ? "年齡分級" : sys.replace("Simplified-", "Simp-"), render: (r) => (r[sys] ? (r["_" + sys].note ? h("span", { title: r["_" + sys].note }, r[sys] + " *") : r[sys]) : h("span", { class: "muted", title: r["_" + sys].note }, "—")),
-    text: (r) => r[sys] || "", cls: (r) => (sys === u.sys ? "star" : "") });
-  const tbl = makeTable([{ k: "流水號" }, { k: "骨骼" }, { k: "上下顎" }, ...Core.MAIN_TEETH.map((k) => ({ k })), sysCol("Specific"), sysCol("Simplified-A"), sysCol("Simplified-B"), ...(hasOwn ? [sysCol("自訂")] : []),
+  const sysCol = (sys) => ({ k: sys, label: sys === "Specific" ? "Specific" : sys === "自訂" ? "年齡分級" : sys.replace("Simplified-", "Simp-"), render: (r) => (r[sys] ? (r["_" + sys].note ? h("span", { title: r["_" + sys].note }, nm(sys, r[sys]) + " *") : nm(sys, r[sys])) : h("span", { class: "muted", title: r["_" + sys].note }, "—")),
+    text: (r) => (r[sys] ? nm(sys, r[sys]) : ""), cls: (r) => (sys === u.sys ? "star" : "") });
+  const tbl = makeTable([{ k: "流水號" }, JAWCOL, { k: "上下顎" }, ...Core.MAIN_TEETH.map((k) => ({ k })), sysCol("Specific"), sysCol("Simplified-A"), sysCol("Simplified-B"), ...(hasOwn ? [sysCol("自訂")] : []),
     { k: "判定說明", render: (r) => r["_" + u.sys].note || "", text: (r) => r["_" + u.sys].note || "" }, { k: "其他齒位" }, { k: "側別" }, { k: "來源" }, { k: "檢查" }, { k: "原表列號" }], rows,
   { name: `${S.site}_年齡_${sp}`, title: `年齡結構（${rows.length} 列；— ＝該系統無法判定，滑鼠移上可看原因；* ＝牙齒間不完全一致）`, rowClass: (r) => (r.檢查 ? "warn" : "") });
 
@@ -1197,14 +1246,14 @@ RENDER.age = async (body) => {
   const distOpts = h("div", { class: "row small" }, "齒位 ", Core.MAIN_TEETH.map((t) => h("label", {}, h("input", { type: "checkbox", checked: u.teeth.includes(t), onchange: (e) => {
     u.teeth = e.target.checked ? Core.MAIN_TEETH.filter((x) => u.teeth.includes(x) || x === t) : u.teeth.filter((x) => x !== t); markDirty(); renderTab(); } }), " " + t)),
   "　數值 ", h("select", { onchange: (e) => { u.value = e.target.value; markDirty(); renderTab(); } }, ["件數", "齒位內百分比"].map((v) => h("option", { selected: u.value === v }, v))));
-  const distChart = chartCard("age", (type) => ({ type, categories: stageList, valueFormat: u.value === "件數" ? "int" : "pct", title: `${sp} 牙齒磨耗等級`, xLabel: "磨耗等級", yLabel: u.value,
+  const distChart = chartCard("age", (type) => ({ type, categories: stageList, valueFormat: u.value === "件數" ? "int" : "pct", sp, title: `${sp} 牙齒磨耗等級`, xLabel: "磨耗等級", yLabel: u.value,
     series: u.teeth.map((t) => ({ name: t, values: dist.map((x) => (u.value === "件數" ? x[t] : distTot[t] ? x[t] / distTot[t] : 0)) })) }), { types: ["bar", "line", "hbar"] });
 
   const miss = res.missing.length ? h("details", {}, h("summary", {}, `可能遺漏：備註看起來有磨耗、但長表與原表齒位欄都沒有的紀錄（${res.missing.length}）`),
-    makeTable([{ k: "原表列號" }, { k: "流水號" }, { k: "骨骼" }, { k: "側" }, { k: "備註" }], res.missing, { name: `${S.site}_年齡可能遺漏_${sp}`, maxHeight: "300px" })) : null;
+    makeTable([{ k: "原表列號" }, { k: "流水號" }, BONECOL, { k: "側" }, { k: "備註" }], res.missing, { name: `${S.site}_年齡可能遺漏_${sp}`, maxHeight: "300px" })) : null;
   const note = h("div", { class: "muted" }, `來源：${S.parsedDir ? "mandible／tooth 長表＋" : ""}原表「齒位／萌發階段（stage）」欄；上下顎依「上下顎」欄，沒有時看齒位寫法（上M1、M¹、M₁）與備註、骨骼名稱。年齡組依 Lemoine et al. (2014) Table 3（dP4、P4、M1、M2、M3），年齡估計依 Table 7。`);
   body.append(card(null, top, note, longNote(lf)),
-    h("div", { class: "split" }, card(null, wtbl, wnote), card(null, stbl, snote, xtab)),
+    h("div", { class: "split" }, card(null, wtbl, wnote), card(null, stbl, nnote, snote, xtab)),
     card("存活曲線／死亡率", chartOpts, cmpEditor, survChart, cmpTbl),
     card(null, tbl, miss),
     card("磨耗等級分布", h("details", {}, h("summary", {}, "展開表格"), distTbl), distOpts, distChart));
@@ -1212,33 +1261,88 @@ RENDER.age = async (body) => {
 
 // ===== 表面痕 =====
 RENDER.marks = (body) => {
-  const u = ui("marks");
-  const top = h("div", { class: "row" }, speciesSelect("marks", "Sus"));
-  const sp = u.sp; u.item ||= "切割"; u.chart ||= "cats"; u.hideZero ??= true;
+  const u = ui("marks"); u.mode ||= "single"; u.item ||= "切割"; u.chart ||= "cats"; u.hideZero ??= true;
+  const cmp = u.mode === "cmp";
+  const top = h("div", { class: "row" }, segs([["single", "單一物種"], ["cmp", "物種比較"]], u.mode, (v) => { u.mode = v; markDirty(); renderTab(); }));
+  const spSel = speciesSelect("marks", "Sus"); if (!cmp) top.append(spSel);
+  const sp = u.sp;
   top.append(segs(Core.MARK_ITEMS.map((x) => [x, x]), u.item, (v) => { u.item = v; markDirty(); renderTab(); }));
+  // --- 比較的物種：預設為目前物種加上件數最多的另一個物種
+  const options = speciesOptions(), nisp = new Map();
+  for (const r of S.view) nisp.set(r._sp, (nisp.get(r._sp) || 0) + r._qty);
+  if (!u.cmpSp) { const clsOf = new Map(S.view.map((r) => [r._sp, r.綱 || ""])), same = (x) => (clsOf.get(x) === clsOf.get(sp) ? 1 : 0);   // 優先選同一綱
+    const o = options.filter((x) => x !== sp).sort((a, b) => same(b) - same(a) || nisp.get(b) - nisp.get(a))[0]; u.cmpSp = [sp, o].filter(Boolean); }
+  const sps = options.filter((x) => u.cmpSp.includes(x));   // 篩選後沒有資料的物種暫不顯示，但保留選擇
   const map = (S.settings.markMap[u.item] ||= {});
-  const res = Core.marks(S.view, sp, u.item, map);
+  const res = Core.marks(S.view, cmp ? sps : sp, u.item, map);
+  const who = cmp ? "比較物種" : sp;
   const known = Core.uniq(res.rawValues.map((x) => (x.原始寫法 in map ? map[x.原始寫法] : x.原始寫法)).filter(Boolean));
   const dl = h("datalist", { id: "markCats" }, known.map((k) => h("option", { value: k })));
   const mapTbl = makeTable([{ k: "原始寫法" }, { k: "筆數", f: "int" }, { k: "數量加總", f: "int" },
     { k: "歸入", render: (r) => h("input", { type: "text", list: "markCats", value: r.原始寫法 in map ? map[r.原始寫法] : r.原始寫法, style: { width: "120px" }, onchange: (e) => {
       const v = e.target.value.trim(); if (v === r.原始寫法) delete map[r.原始寫法]; else map[r.原始寫法] = v; markDirty(); renderTab(); } }),
     text: (r) => (r.原始寫法 in map ? map[r.原始寫法] : r.原始寫法) }],
-  res.rawValues, { name: `${S.site}_${u.item}寫法_${sp}`, title: `${u.item}：原始寫法歸類`, maxHeight: "420px", rowClass: (r) => (r.原始寫法 in map ? "mod" : "") });
-  const cols = [{ k: "骨骼部位" }, ...res.cols.map((c) => ({ k: c, f: "int" })), { k: "有紀錄合計", f: "int" }, { k: "無紀錄", f: "int" }, { k: "總數", label: "總數(NISP)", f: "int" }, { k: "有紀錄百分比", f: "pct" }];
+  res.rawValues, { name: `${S.site}_${u.item}寫法_${who}`, title: `${u.item}：原始寫法歸類`, maxHeight: "420px", rowClass: (r) => (r.原始寫法 in map ? "mod" : "") });
+  const help = h("div", { class: "muted" }, "空白與「-」＝無紀錄；v／V 合併為 v。在左側「歸入」欄可把不同寫法歸成同一類（例如把 Br+B 歸入 Br）；清空＝視為無紀錄。");
+  if (cmp) { marksCompareView(body, u, { top, help, options, nisp, sps, map, mapTbl, dl }); return; }
+
+  const cols = [ELCOL, ...res.cols.map((c) => ({ k: c, f: "int" })), { k: "有紀錄合計", f: "int" }, { k: "無紀錄", f: "int" }, { k: "總數", label: "總數(NISP)", f: "int" }, { k: "有紀錄百分比", f: "pct" }];
   const tbl = makeTable(cols, res.table, { total: res.total, name: `${S.site}_${u.item}_${sp}`, title: `${sp} ${u.item}（數量加總）` });
   const chartOpts = h("div", { class: "row small" }, "圖表內容 ", h("select", { onchange: (e) => { u.chart = e.target.value; markDirty(); renderTab(); } },
     [["cats", "各類別數量"], ["catspct", "各類別佔該部位百分比"], ["pct", "有紀錄百分比"]].map(([v, l]) => h("option", { value: v, selected: u.chart === v }, l))),
   h("label", {}, h("input", { type: "checkbox", checked: u.hideZero, onchange: (e) => { u.hideZero = e.target.checked; markDirty(); renderTab(); } }), " 不顯示沒有紀錄的部位"));
   const ch = chartCard("marks_" + u.item, (type) => {
     const t = u.hideZero ? res.table.filter((x) => x.有紀錄合計 > 0) : res.table;
-    if (u.chart === "pct") return { type, categories: t.map((x) => x.骨骼部位), series: [{ name: "有紀錄百分比", values: t.map((x) => x.有紀錄百分比) }], valueFormat: "pct" };
-    return { type, categories: t.map((x) => x.骨骼部位), valueFormat: u.chart === "cats" ? "int" : "pct",
+    const base = { type, sp, pctMax1: true, title: `${sp} ${u.item}`, categories: t.map((x) => zhEl(x.骨骼部位)), yLabel: { cats: "NISP", catspct: "佔該部位百分比", pct: "有紀錄百分比" }[u.chart] };
+    if (u.chart === "pct") return { ...base, series: [{ name: "有紀錄百分比", values: t.map((x) => x.有紀錄百分比) }], valueFormat: "pct" };
+    return { ...base, valueFormat: u.chart === "cats" ? "int" : "pct",
       series: res.cols.map((c) => ({ name: c, values: t.map((x) => (u.chart === "cats" ? x[c] : x.總數 ? x[c] / x.總數 : 0)) })) };
-  }, { types: ["bar", "hbar"], defaults: { title: `${sp} ${u.item}`, yLabel: "NISP", stacked: true } });
-  body.append(card(null, top, h("div", { class: "muted" }, "空白與「-」＝無紀錄；v／V 合併為 v。在左側「歸入」欄可把不同寫法歸成同一類（例如把 Br+B 歸入 Br）；清空＝視為無紀錄。")),
+  }, { types: ["bar", "hbar"], defaults: { stacked: true }, stale: staleTitle(Core.MARK_ITEMS, ["NISP"]) });
+  body.append(card(null, top, help),
     h("div", { class: "split" }, card(null, mapTbl, dl), card(null, tbl)), card("圖表", chartOpts, ch));
 };
+/** 表面痕的物種比較：by＝overall（物種整體）／region（骨骼區域）／el（骨骼部位） */
+function marksCompareView(body, u, o) {
+  const { sps, map, options, nisp } = o; u.cmpBy ||= "overall"; u.cmpValue ||= "pct"; u.cmpCat ||= "";
+  const redo = () => { markDirty(); renderTab(); };
+  const picker = h("div", { class: "row small", style: { marginTop: "8px" } }, h("b", {}, "比較的物種 "), options.map((n) => h("label", {},
+    h("input", { type: "checkbox", checked: u.cmpSp.includes(n), onchange: (e) => { u.cmpSp = e.target.checked ? [...u.cmpSp, n] : u.cmpSp.filter((x) => x !== n); redo(); } }), ` ${spZh(n)} `, h("span", { class: "muted" }, String(nisp.get(n) || 0)))));
+  body.append(card(null, o.top, picker, o.help));
+  if (sps.length < 2) { body.append(h("div", { class: "notice" }, "請至少勾選兩個物種。")); if (!sps.length) return; }
+  const by = u.cmpBy;
+  let R = Core.marksCompare(S.view, sps, u.item, map, by, u.cmpCat);
+  if (u.cmpCat && !R.cols.includes(u.cmpCat)) { u.cmpCat = ""; R = Core.marksCompare(S.view, sps, u.item, map, by, ""); }
+  const catName = u.cmpCat || "有紀錄", nameOf = (x) => (by === "el" ? zhEl(x.名稱) : x.名稱);
+  const oTbl = makeTable([{ k: "物種" }, ...R.cols.flatMap((c) => [{ k: c, f: "int" }, { k: "p_" + c, label: `${c} %`, num: true, f: (v, r) => fmtPct(r.總數 ? r[c] / r.總數 : null) }]),
+    { k: "有紀錄合計", f: "int" }, { k: "無紀錄", f: "int" }, { k: "總數", label: "總數(NISP)", f: "int" }, { k: "有紀錄百分比", f: "pct" }], R.overall, { name: `${S.site}_${u.item}_物種比較`, title: `${u.item}：物種比較（數量加總）` });
+  const opt = (k, list) => h("select", { onchange: (e) => { u[k] = e.target.value; redo(); } }, list.map(([v, l]) => h("option", { value: v, selected: u[k] === v }, l)));
+  const chartOpts = h("div", { class: "row small" }, "比較方式 ", opt("cmpBy", [["overall", "物種整體"], ["region", "依骨骼區域"], ["el", "依骨骼部位"]]),
+    "　數值 ", opt("cmpValue", [["pct", "佔 NISP 百分比"], ["n", "件數"]]),
+    by === "overall" ? null : h("span", {}, "　類別 ", opt("cmpCat", [["", "全部有紀錄者"], ...R.cols.map((c) => [c, c])])),
+    by === "overall" ? null : h("label", {}, h("input", { type: "checkbox", checked: u.hideZero, onchange: (e) => { u.hideZero = e.target.checked; redo(); } }), " 不顯示沒有紀錄的" + (by === "el" ? "部位" : "區域")),
+    by === "overall" || u.cmpValue !== "pct" ? null : h("span", {}, "　至少 ", h("input", { type: "number", min: 1, value: u.cmpMin || 1, style: { width: "56px" }, onchange: (e) => { u.cmpMin = e.target.value; redo(); } }), " 件才畫"),
+    h("span", { class: "muted" }, "各物種件數不同，比較時建議用百分比。"));
+  const minN = Math.max(1, Number(u.cmpMin) || 1), okN = (c) => u.cmpValue !== "pct" || c.tot >= minN;   // 件數太少的百分比不畫
+  const pct = u.cmpValue === "pct", valueFormat = pct ? "pct" : "int";
+  const notes = [`各物種 NISP：${R.overall.map((x) => `${x.物種} ${x.總數}`).join("、")}。`];
+  let pTbl = null, ch;
+  if (by === "overall") {
+    ch = chartCard(`marks_cmp_${u.item}`, (type) => ({ type, sp: sps.join("、"), title: `${u.item}：物種比較`, yLabel: pct ? "佔該物種 NISP 百分比" : "NISP", valueFormat, pctMax1: pct, notes,
+      categories: sps, series: R.cols.map((c) => ({ name: c, values: R.overall.map((x) => (pct ? (x.總數 ? x[c] / x.總數 : null) : x[c])) })) }), { types: ["bar", "hbar"], defaults: { stacked: true } });
+  } else {
+    const what = by === "el" ? "骨骼部位" : "骨骼區域";
+    pTbl = makeTable([{ k: "名稱", label: what, f: (v, r) => nameOf(r) }, ...sps.flatMap((s) => [
+      { k: s + "_n", label: `${s} ${catName}`, num: true, f: (v, r) => String(r.v[s].n) }, { k: s + "_t", label: `${s} NISP`, num: true, f: (v, r) => String(r.v[s].tot) }, { k: s + "_p", label: `${s} %`, num: true, f: (v, r) => fmtPct(r.v[s].pct) }])],
+    R.parts, { name: `${S.site}_${u.item}_物種比較_${what}`, title: `${u.item}（${catName}）：依${what}比較` });
+    ch = chartCard(`marks_cmp_part_${u.item}`, (type) => {
+      const t = u.hideZero ? R.parts.filter((x) => sps.some((s) => x.v[s].n > 0 && okN(x.v[s]))) : R.parts;
+      return { type, sp: sps.join("、"), title: `${u.item}${u.cmpCat ? `（${u.cmpCat}）` : ""}：物種比較`, yLabel: pct ? `佔該${by === "el" ? "部位" : "區域"} NISP 百分比` : "NISP", valueFormat, pctMax1: pct, notes: minN > 1 ? [...notes, `只畫出該物種至少有 ${minN} 件的${what}。`] : notes,
+        categories: t.map(nameOf), ...(by === "el" ? { catGroups: t.map((x) => x.骨骼區域) } : {}), defaultColorBy: "series",
+        series: sps.map((s) => ({ name: s, values: t.map((x) => (!pct ? x.v[s].n : okN(x.v[s]) ? x.v[s].pct : null)) })) };
+    }, { types: ["bar", "hbar"], defaults: { stacked: false } });
+  }
+  body.append(h("div", { class: "split" }, card(null, o.mapTbl, o.dl), card(null, oTbl)), card("圖表", chartOpts, ch), pTbl ? card(null, pTbl) : "");
+}
 
 // ===== 臼齒測量 =====
 RENDER.molars = async (body) => {
@@ -1287,7 +1391,7 @@ RENDER.molars = async (body) => {
     h("span", { class: "muted" }, "（直方圖使用 X 項目）"));
   const ch = chartCard("molars", (type) => {
     const gs = Core.groupBy(used, groupOf);
-    const lab = { title: `${sp} ${u.tooth === "unsure" ? "齒位不確定" : u.tooth}`, xLabel: `${u.x} (mm)`, yLabel: type === "hist" ? "件數" : `${u.y} (mm)` };
+    const lab = { sp, title: `${sp} ${u.tooth === "unsure" ? "齒位不確定" : u.tooth}`, xLabel: `${u.x} (mm)`, yLabel: type === "hist" ? "件數" : `${u.y} (mm)` };
     // 用到 B 時，圖下加註 B 的來源（只計入圖中實際畫出的牙）
     const drawn = type === "hist" ? used.filter((r) => r[u.x] != null) : used.filter((r) => r[u.x] != null && r[u.y] != null);
     const notes = u.x === "B" || (type !== "hist" && u.y === "B") ? Core.bNotes(drawn) : [];
@@ -1295,7 +1399,7 @@ RENDER.molars = async (body) => {
     return { ...lab, type: "scatter", notes, series: [...gs].map(([g, rs]) => ({ name: g, points: rs.filter((r) => r[u.x] != null && r[u.y] != null).map((r) => ({ x: r[u.x], y: r[u.y], label: r.流水號 + (r.B來源 && (u.x === "B" || u.y === "B") ? ` B=${r.B來源}` : "") })) })) };
   }, { types: ["scatter", "hist"], defaults: { fillOpacity: 0.6, strokeWidth: 1, legend: "right" } });
   const other = res.other.length ? h("details", {}, h("summary", {}, `其他測量代號（L、MWA…，未自動對應；${res.other.length}）`),
-    makeTable([{ k: "流水號" }, { k: "骨骼" }, { k: "上下顎" }, { k: "側別" }, { k: "齒位" }, { k: "測量" }, { k: "磨耗" }, { k: "來源" }], res.other, { name: `${S.site}_${sp}_其他測量代號`, maxHeight: "260px" })) : null;
+    makeTable([{ k: "流水號" }, JAWCOL, { k: "上下顎" }, { k: "側別" }, { k: "齒位" }, { k: "測量" }, { k: "磨耗" }, { k: "來源" }], res.other, { name: `${S.site}_${sp}_其他測量代號`, maxHeight: "260px" })) : null;
   body.append(card(null, top, h("div", { class: "muted" }, "主要來源為原表兩組「齒位、GL、WA、WP、WM、stage」欄（或欄位對照指定的齒位、萌發階段與測量欄），長表只補缺。橘色＝疑似離群（偏離中位數 25% 以上）；勾「排除」後不進入統計與圖表（儲存設定後保留）。"), longNote(lf)),
     h("div", { class: "split" }, card(null, tbl, bBox, other), card(null, statTbl)), card("圖表", chartOpts, ch));
 };
@@ -1311,6 +1415,10 @@ RENDER.help = (body) => {
 <li>年齡分頁依 Lemoine et al. (2014) 把每列（流水號＋上下顎）判定為 Specific（1–10）、Simplified-A（A–G）、Simplified-B（I–IV）年齡組，並畫存活曲線；磨耗寫法先在左側對照表轉成分數（純數字直接當作 Lemoine 分數）。清單有「年齡分級」欄時，可改選「自訂」使用記錄者自己的分級，並可看兩者的對照表。</li>
 <li>依物種分開記錄、一顆牙一列的清單（例如豬顎骨表），在「欄位對照…」指定上下顎、齒位、萌發階段、年齡分級與 GL、WA、WM、WP、B 欄，就不必從備註判讀。上下顎欄可寫 U／L、上／下、upper／lower；齒位也可寫 上M1、M¹（上顎）、M₁（下顎）。</li>
 <li>臼齒測量的 B（最大寬）：有原始 B 時直接使用；否則 M1、M2 取 WA、WP 中較大者，M3 取 WA、WM 中較大者，標示來源，例如 13.03 (WP)；可比較的寬度只有一個時加 *，例如 12.94 (WA*)。以 B 繪圖時，圖下自動加註換算方式（可在樣式面板改寫或關閉）。</li>
+<li>骨骼部位一律以正體中文顯示，名稱可在 程式/設定/骨骼分類.csv 的「中文名稱」欄修改；滑鼠移到明細表的骨骼上可看清單原文。頭骨與顱骨（skull、cranium、Cran）視為同一種；齒位欄有牙齒、或備註寫明上顎或齒位的顱骨歸為上顎骨，依備註改歸的紀錄逐筆列在「處理紀錄」；寫法不確定的（例如 maxilla or mandible）與前上顎骨維持顱骨。</li>
+<li>存活曲線與死亡率圖的 X 軸預設用年齡估計，也可改成年齡組或兩者並列。各組名稱可在年齡組表格的「自訂名稱」欄修改（例如 幼年、成年）。</li>
+<li>表面痕可切換「單一物種」與「物種比較」；比較時可看物種整體、骨骼區域或骨骼部位。各物種件數不同，建議用百分比比較。</li>
+<li>圖表標題、軸標題、圖例與類別文字都可在右側直接修改，留空就恢復自動文字；自訂標題中的物種名稱會隨所選物種更新。</li>
 <li>圖表右側可改顏色、填滿圖樣（斜線、點點、交叉…）與點形狀；「黑白印刷樣式」一鍵改成黑灰色＋不同圖樣。</li>
 <li>表格可「複製表格」直接貼到試算表，或「匯出 CSV」；圖表可「匯出圖檔」，PNG 可設定公分＋DPI（會寫入 DPI 資訊，置入 Word 時尺寸正確）或像素＋倍率，也可存 SVG 向量檔。</li>
 </ol>
@@ -1323,7 +1431,7 @@ RENDER.help = (body) => {
 <li><b>磨耗對照.csv</b>：磨耗原始寫法 → Lemoine 分數。</li>
 <li><b>網頁工具設定.json</b>：篩選、性別修改、臼齒排除、圖表樣式等。</li>
 </ul>
-<p class="muted">共用設定（所有遺址）：程式/設定/骨骼分類.csv（骨骼別名、區域、順序、預設 MNI 採計）、物種別名.csv（中文名、反芻類）、物種分類.csv（辨識結果與上層分類）、側別對照.csv。沒有這些檔案時使用內建預設。平板或唯讀模式下，設定存在這台裝置的瀏覽器中，可另外下載備份。</p>
+<p class="muted">共用設定（所有遺址）：程式/設定/骨骼分類.csv（骨骼中文名稱、別名、區域、順序、預設 MNI 採計）、物種別名.csv（中文名、反芻類）、物種分類.csv（辨識結果與上層分類）、側別對照.csv。沒有這些檔案時使用內建預設。平板或唯讀模式下，設定存在這台裝置的瀏覽器中，可另外下載備份。</p>
 <p class="muted">版本 ${APP_VERSION}。連網開啟時會自動使用最新版，離線時使用裝置上存的版本。所有計算都在這台裝置的瀏覽器中進行，資料不會上傳。</p>
 <p class="muted">骨骼名稱別名、骨骼區域與順序、預設 MNI 採計部位在 程式/設定/骨骼分類.csv；中文物種名與反芻類在 程式/設定/物種別名.csv。</p>` })));
 };

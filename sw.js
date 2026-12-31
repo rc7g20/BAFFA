@@ -1,7 +1,7 @@
 // 離線快取：連網時先取最新版；網路太慢（超過 SLOW 毫秒）或離線時才用快取
 // 同網域還有 Fauna_REC，只能清除自己（PREFIX 開頭）的快取
 const PREFIX = "zooarch-analysis-";
-const CACHE = PREFIX + "v1.3.3";
+const CACHE = PREFIX + "v1.4.0";
 const SLOW = 4000;
 const ASSETS = ["./", "./index.html", "./BAFFA.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png"];
 self.addEventListener("install", (e) => {
