@@ -2,7 +2,7 @@
 // 介面
 // ============================================================================
 "use strict";
-const APP_VERSION = "1.4.0（2026-12-30）";
+const APP_VERSION = "1.5.0（2026-12-31）";
 const $ = (id) => document.getElementById(id);
 const escH = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function h(tag, attrs = {}, ...kids) {
@@ -89,7 +89,7 @@ const S = {
   parsedDir: null, folderIndex: null, longCache: {}, dirty: false, tab: "fauna",
   settings: null,
 };
-const blankSettings = () => ({ version: 1, filterCols: [], filters: {}, mniOverride: {}, markMap: {}, wearMap: {}, sexOverride: {}, molarExclude: {}, charts: {}, ui: {} });
+const blankSettings = () => ({ version: 1, filterCols: [], filters: {}, mniOverride: {}, markMap: {}, wearMap: {}, sexOverride: {}, molarExclude: {}, charts: {}, ui: {}, compare: { on: false, groups: [], alpha: 0.05, adj: "holm" } });
 const sitePath = (p) => [S.site, p].filter(Boolean).join("/");
 // 顯示用的中文名稱（內部與設定檔仍用標準名稱）；滑鼠移到明細表的骨骼上可看清單原文
 const zhEl = (el) => (el ? Core.elementZh(S.cfg, el) : "");
@@ -441,7 +441,7 @@ function buildFilters() {
   sel.innerHTML = `<option value="">＋ 新增篩選欄位…</option>` + S.header.filter((c) => !S.settings.filterCols.includes(c) && !skip.has(c) && !/\.\d+$/.test(c))
     .map((c) => `<option>${escH(c)}</option>`).join("");
   sel.onchange = () => { if (sel.value) { S.settings.filterCols.push(sel.value); markDirty(); buildFilters(); } };
-  applyFilters();
+  applyFilters(); buildCmpGroups();
 }
 
 // ---------------------------------------------------------------- 儲存設定
@@ -739,13 +739,15 @@ async function renderTab() {
   const tab = S.tab, head = h("div"), body = h("div");
   const scroll = window.scrollY;
   $("tabBody").replaceChildren(head, body);
+  const cmp = tab !== "help" && cmpOn();   // 組別比較（compare.js）
   if (tab !== "help") {
+    head.append(modeBar());
     const fb = filterBanner(); if (fb) head.append(fb);
     const none = !S.view.length ? "目前的篩選條件下沒有任何紀錄，請調整左側「資料篩選」。"
       : SP_TABS.includes(tab) && !speciesOptions().length ? "目前的篩選條件下沒有可分析的物種（只有 UN／不明或體型分級），請調整左側「資料篩選」。" : "";
     if (none) { body.append(h("div", { class: "notice" }, none)); return; }
   }
-  try { await RENDER[tab](body); } catch (e) { console.error(e); body.append(h("div", { class: "notice" }, "發生錯誤：" + e.message)); }
+  try { await (cmp ? renderCompare(tab, body) : RENDER[tab](body)); } catch (e) { console.error(e); body.append(h("div", { class: "notice" }, "發生錯誤：" + e.message)); }
   if (!body.isConnected) return;
   for (const t of nameNotes(tab)) head.append(h("div", { class: "notice" }, "提醒：" + t));
   window.scrollTo(0, scroll);
@@ -766,7 +768,7 @@ function filterBanner() {
 /** 目前分頁用到的物種中，名稱需要提醒者 */
 function nameNotes(tab) {
   if (tab === "help" || (tab === "fauna" && ui("fauna").level !== "物種")) return [];
-  const rows = SP_TABS.includes(tab) ? S.view.filter((r) => (tab === "marks" && ui("marks").mode === "cmp" ? (ui("marks").cmpSp || []).includes(r._sp) : r._sp === ui(tab).sp)) : S.view;
+  const rows = SP_TABS.includes(tab) ? S.view.filter((r) => (tab === "marks" && !cmpOn() && ui("marks").mode === "cmp" ? (ui("marks").cmpSp || []).includes(r._sp) : r._sp === ui(tab).sp)) : S.view;
   return Core.speciesNotes(Core.uniq(rows.map((r) => r.物種)));
 }
 /** 長表套用篩選後的說明（年齡、臼齒） */
@@ -777,6 +779,12 @@ function longNote(lf) {
 const RENDER = {};
 
 // ===== 物種相 =====
+/** 某分類層級的名稱合併與排序設定 */
+function levelGroups(lvl) {
+  if (lvl === "物種") return S.groups;
+  S.settings.levelGroups ||= {};
+  return (S.settings.levelGroups[lvl] = Core.defaultSpeciesGroups(S.rows, S.settings.levelGroups[lvl] || null, lvl).groups);
+}
 RENDER.fauna = (body) => {
   const u = ui("fauna");
   u.value ||= "NISP"; u.hideNonTaxon ??= true; u.level ||= "物種";
@@ -790,12 +798,7 @@ RENDER.fauna = (body) => {
   if (u.scopeCol && u.scopeVal) rowsF = rowsF.filter((r) => (r[u.scopeCol] ?? "") === u.scopeVal);
   const scopeVals = u.scopeCol ? [...Core.groupBy(S.view, (r) => r[u.scopeCol] ?? "")].map(([v, rs]) => [v, rs.length]).sort((a, b) => b[1] - a[1]) : [];
   // 物種層級使用「物種對照表」；其他層級各自有一份合併／排序設定（存在網頁工具設定中）
-  let G;
-  if (lvl === "物種") G = S.groups;
-  else {
-    S.settings.levelGroups ||= {};
-    G = S.settings.levelGroups[lvl] = Core.defaultSpeciesGroups(S.rows, S.settings.levelGroups[lvl] || null, lvl).groups;
-  }
+  const G = levelGroups(lvl);
   const setG = (ng) => { if (lvl === "物種") S.groups = ng; else S.settings.levelGroups[lvl] = ng; };
   const higher = Core.TAXON_LEVELS.slice(0, Core.TAXON_LEVELS.indexOf(lvl)).filter((c) => S.rows.some((r) => r[c]));
   u.taxCols = (u.taxCols || []).filter((c) => higher.includes(c));
@@ -1088,6 +1091,16 @@ async function longsFor(sp) {
   }
   return (S.longCache[sp] = longs);
 }
+const wearScoreOf = (raw) => { const wm = (S.settings.wearMap ||= {}); return raw in wm ? wm[raw] : Core.defaultWearScore(raw).expr; };
+/** 每一列依各系統判定年齡組；自訂＝記錄者自己的年齡分級 */
+function ageAssign(rows) {
+  for (const r of rows) for (const sys of Core.SYSTEMS) { const a = Core.lemoineAssign(r, sys, wearScoreOf); r["_" + sys] = a; r[sys] = a.cls || ""; }
+  for (const r of rows) { r.自訂 = r.年齡分級 || ""; r._自訂 = { cls: r.自訂 || null, note: r.自訂 ? "" : /年齡分級不一致/.test(r.檢查) ? "年齡分級不一致" : "沒有年齡分級" }; }
+  return rows;
+}
+/** 年齡組的顯示文字：LS＝該系統的 {order, ages} */
+const ageAutoLab = (u, LS, c) => (!LS.ages[c] || u.axis === "group" ? c : u.axis === "both" ? `${c}（${LS.ages[c]}）` : LS.ages[c]);
+const ageLab = (u, sys, LS, c) => ((u.names || {})[sys] && u.names[sys][c]) || ageAutoLab(u, LS, c);
 RENDER.age = async (body) => {
   const u = ui("age");
   const top = h("div", { class: "row" }, speciesSelect("age", "Sus"));
@@ -1098,7 +1111,7 @@ RENDER.age = async (body) => {
   const lf = Core.filterLongs(longs, S.view, S.rows);   // 長表是整個遺址的資料，要另外套用左側篩選
   const res = Core.age(S.view, S.cfg, sp, lf.longs);
   const wm = (S.settings.wearMap ||= {});
-  const scoreOf = (raw) => (raw in wm ? wm[raw] : Core.defaultWearScore(raw).expr);
+  const scoreOf = wearScoreOf;
   // 記錄者自己的年齡分級（欄位對照中的「年齡分級」）：有資料時才出現「自訂」選項
   const hasOwn = res.table.some((r) => r.年齡分級);
   if (u.sys === "自訂" && !hasOwn) u.sys = "Simplified-B";
@@ -1109,16 +1122,14 @@ RENDER.age = async (body) => {
     h("span", { class: "ctl" }, "年齡組系統 "), segs([...Core.SYSTEMS.map((x) => [x, x]), ...(hasOwn ? [["自訂", "自訂（年齡分級欄）"]] : [])], u.sys, (v) => { if (v !== "自訂") u.lemCmp = v; u.sys = v; markDirty(); renderTab(); }));
   const rows = res.table.filter((r) => u.jaw === "全部" || (r.上下顎 || "不明") === u.jaw);
   // --- Lemoine 判定
-  for (const r of rows) for (const sys of Core.SYSTEMS) { const a = Core.lemoineAssign(r, sys, scoreOf); r["_" + sys] = a; r[sys] = a.cls || ""; }
-  for (const r of rows) { r.自訂 = r.年齡分級 || ""; r._自訂 = { cls: r.自訂 || null, note: r.自訂 ? "" : /年齡分級不一致/.test(r.檢查) ? "年齡分級不一致" : "沒有年齡分級" }; }
+  ageAssign(rows);
   const OWN = Core.ownSystem(rows.map((r) => r.自訂), u.ownOrder || "");
   const sysArg = isOwn ? OWN : u.sys;
   // 使用者自訂的年齡組名稱（依系統分開存，所有物種共用）；只改顯示，不影響判定
   const names = u.names ||= {};
   const nm = (sys, c) => (names[sys] && names[sys][c]) || c;
   const setName = (sys, c, v) => { const t = (names[sys] ||= {}); if (v.trim() && v.trim() !== c) t[c] = v.trim(); else delete t[c]; if (!Object.keys(t).length) delete names[sys]; markDirty(); renderTab(); };
-  const autoLab = (LS, c) => (!LS.ages[c] || u.axis === "group" ? c : u.axis === "both" ? `${c}（${LS.ages[c]}）` : LS.ages[c]);
-  const labOf = (sys, LS, c) => (names[sys] && names[sys][c]) || autoLab(LS, c);
+  const autoLab = (LS, c) => ageAutoLab(u, LS, c), labOf = (sys, LS, c) => ageLab(u, sys, LS, c);
   const assigned = rows.map((r) => r[u.sys]).filter(Boolean);
   const summ = Core.lemoineSummary(assigned, sysArg);
   const unres = rows.length - assigned.length;
@@ -1345,6 +1356,16 @@ function marksCompareView(body, u, o) {
 }
 
 // ===== 臼齒測量 =====
+/** 臼齒頁目前選的齒位、上下顎的紀錄；rows＝全部，used＝扣除使用者排除者 */
+const molarKey = (r) => r._key || `${r.流水號}|${r.齒位}`;
+function molarRows(records, u, items, jaw) {
+  const isUnsure = (r) => !(r.齒位 in Core.MOLAR_ITEMS) && /M/.test(r.齒位);
+  // B（最大寬）：可選擇不採用只有單一寬度測量值者（*）
+  for (const r of records) if (u.bNoSingle && String(r.B來源 || "").endsWith("*")) { r.B = null; r.B略過 = true; }
+  const rows = records.filter((r) => (u.tooth === "unsure" ? isUnsure(r) : r.齒位 === u.tooth) && items.some((i) => r[i] !== null && r[i] !== undefined))
+    .filter((r) => jaw === "全部" || (r.上下顎 || "不明") === jaw);
+  return { rows, used: rows.filter((r) => !S.settings.molarExclude[molarKey(r)]) };
+}
 RENDER.molars = async (body) => {
   const u = ui("molars");
   const top = h("div", { class: "row" }, speciesSelect("molars", "Sus"));
@@ -1355,16 +1376,11 @@ RENDER.molars = async (body) => {
   const lf = Core.filterLongs(longs, S.view, S.rows);
   const res = Core.molars(S.view, S.cfg, sp, lf.longs);
   const ex = S.settings.molarExclude;
-  const key = (r) => r._key || `${r.流水號}|${r.齒位}`;
-  const isUnsure = (r) => !(r.齒位 in Core.MOLAR_ITEMS) && /M/.test(r.齒位);
+  const key = molarKey;
   top.append(segs([["M1", "M1"], ["M2", "M2"], ["M3", "M3"], ["unsure", "齒位不確定"]], u.tooth, (v) => { u.tooth = v; markDirty(); renderTab(); }),
     h("span", { class: "ctl" }, "上下顎 ", h("select", { onchange: (e) => { u.jaw = e.target.value; markDirty(); renderTab(); } }, ["全部", "下顎", "上顎", "不明"].map((v) => h("option", { selected: u.jaw === v }, v)))));
   const items = u.tooth === "unsure" ? Core.ALL_MI : Core.MOLAR_ITEMS[u.tooth];
-  // B（最大寬）：可選擇不採用只有單一寬度測量值者（*）
-  for (const r of res.records) if (u.bNoSingle && String(r.B來源 || "").endsWith("*")) { r.B = null; r.B略過 = true; }
-  let rows = res.records.filter((r) => (u.tooth === "unsure" ? isUnsure(r) : r.齒位 === u.tooth) && items.some((i) => r[i] !== null && r[i] !== undefined));
-  rows = rows.filter((r) => u.jaw === "全部" || (r.上下顎 || "不明") === u.jaw);
-  const used = rows.filter((r) => !ex[key(r)]);
+  const { rows, used } = molarRows(res.records, u, items, u.jaw);
   const bText = (r) => (r.B略過 ? `（${r.B來源}，不採用）` : r.B === null || r.B === undefined ? "" : `${fmtNum(r.B)} (${r.B來源})`);
   const tbl = makeTable([
     { k: "排除", render: (r) => h("input", { type: "checkbox", checked: !!ex[key(r)], onchange: (e) => { if (e.target.checked) ex[key(r)] = true; else delete ex[key(r)]; markDirty(); renderTab(); } }), text: (r) => (ex[key(r)] ? "排除" : "") },
@@ -1418,6 +1434,8 @@ RENDER.help = (body) => {
 <li>骨骼部位一律以正體中文顯示，名稱可在 程式/設定/骨骼分類.csv 的「中文名稱」欄修改；滑鼠移到明細表的骨骼上可看清單原文。頭骨與顱骨（skull、cranium、Cran）視為同一種；齒位欄有牙齒、或備註寫明上顎或齒位的顱骨歸為上顎骨，依備註改歸的紀錄逐筆列在「處理紀錄」；寫法不確定的（例如 maxilla or mandible）與前上顎骨維持顱骨。</li>
 <li>存活曲線與死亡率圖的 X 軸預設用年齡估計，也可改成年齡組或兩者並列。各組名稱可在年齡組表格的「自訂名稱」欄修改（例如 幼年、成年）。</li>
 <li>表面痕可切換「單一物種」與「物種比較」；比較時可看物種整體、骨骼區域或骨骼部位。各物種件數不同，建議用百分比比較。</li>
+<li>組別比較：在左側「比較組別」設定兩組以上（例如 發掘區 A、B、C 一組，E、H 一組），再於分頁上方切換到「組別比較」，各分頁就會並列各組的數據與圖表。同一欄勾選多個值＝任一符合，不同欄＝都要符合；左側篩選先套用，再分組。MNI 每組各自重新計算，合併組的 MNI 不等於各區相加。</li>
+<li>統計檢定（在「組別比較」中選用，預設不採用；α 與多重比較校正可自行設定）：物種相、MNI、骨骼部位、性別、表面痕用卡方檢定，2×2 用 Fisher 精確檢定，期望值太小時用模擬 p 值；年齡用 Kolmogorov–Smirnov，也可改用 Mann–Whitney／Kruskal–Wallis；臼齒測量用 Mann–Whitney／Kruskal–Wallis，也可改用 Welch t 檢定／變異數分析。結果同時列出 p 值與效果量；NISP 件數多時很小的差別也會顯著，請一起判讀。組別有重疊時不做檢定。</li>
 <li>圖表標題、軸標題、圖例與類別文字都可在右側直接修改，留空就恢復自動文字；自訂標題中的物種名稱會隨所選物種更新。</li>
 <li>圖表右側可改顏色、填滿圖樣（斜線、點點、交叉…）與點形狀；「黑白印刷樣式」一鍵改成黑灰色＋不同圖樣。</li>
 <li>表格可「複製表格」直接貼到試算表，或「匯出 CSV」；圖表可「匯出圖檔」，PNG 可設定公分＋DPI（會寫入 DPI 資訊，置入 Word 時尺寸正確）或像素＋倍率，也可存 SVG 向量檔。</li>
@@ -1429,7 +1447,7 @@ RENDER.help = (body) => {
 <li><b>MNI部位設定.csv</b>：各物種與預設不同的 MNI 採計部位（納入 Y/N）。</li>
 <li><b>表面痕歸類.csv</b>：表面痕原始寫法 → 歸入類別。</li>
 <li><b>磨耗對照.csv</b>：磨耗原始寫法 → Lemoine 分數。</li>
-<li><b>網頁工具設定.json</b>：篩選、性別修改、臼齒排除、圖表樣式等。</li>
+<li><b>網頁工具設定.json</b>：篩選、比較組別與檢定設定、性別修改、臼齒排除、圖表樣式等。</li>
 </ul>
 <p class="muted">共用設定（所有遺址）：程式/設定/骨骼分類.csv（骨骼中文名稱、別名、區域、順序、預設 MNI 採計）、物種別名.csv（中文名、反芻類）、物種分類.csv（辨識結果與上層分類）、側別對照.csv。沒有這些檔案時使用內建預設。平板或唯讀模式下，設定存在這台裝置的瀏覽器中，可另外下載備份。</p>
 <p class="muted">版本 ${APP_VERSION}。連網開啟時會自動使用最新版，離線時使用裝置上存的版本。所有計算都在這台裝置的瀏覽器中進行，資料不會上傳。</p>
@@ -1437,4 +1455,4 @@ RENDER.help = (body) => {
 };
 
 // 測試介面
-window.ZA = { S, Core, Charts, MemFS, openRoot, loadSite, renderTab };
+window.ZA = { S, Core, Stats, Charts, MemFS, openRoot, loadSite, renderTab };

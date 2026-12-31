@@ -1244,8 +1244,10 @@ n/a,-
   /** 不同物種的表面痕比較。各物種用 marks() 分別計算，所以數字與單一物種的結果相同。
       overall：每個物種一列；parts：每個部位（by="el"）或區域（by="region"）一列，v[物種] = {n: 有紀錄件數, tot: NISP, pct}。
       cat：只看某一類（空白＝全部有紀錄者）；該物種沒有這個部位時 pct 為 null */
-  function marksCompare(rows, sps, item, mapping = {}, by = "el", cat = "") {
-    const per = sps.map((sp) => ({ sp, res: marks(rows, sp, item, mapping) }));
+  const marksCompare = (rows, sps, item, mapping = {}, by = "el", cat = "") => marksCompareSets(sps.map((sp) => ({ name: sp, rows, sp })), item, mapping, by, cat);
+  /** 同上，但每一組可以有自己的紀錄（組別比較）：sets＝[{name: 組名, rows, sp: 物種}]，overall 的「物種」欄為組名 */
+  function marksCompareSets(sets, item, mapping = {}, by = "el", cat = "") {
+    const sps = sets.map((x) => x.name), per = sets.map((x) => ({ sp: x.name, res: marks(x.rows, x.sp, item, mapping) }));
     const tot = new Map();
     for (const { res } of per) for (const c of res.cols) tot.set(c, (tot.get(c) || 0) + res.total[c]);
     const cols = [...tot].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
@@ -1398,7 +1400,7 @@ n/a,-
   return {
     parseCSV, fromMatrix, taxOf, FIELDS, TAXON_LEVELS, detectFields, applyFields, isKnownElement, lookupElement, toCSV, groupBy, sum, uniq, qtyOf, makeConfig, normalizeElement, elementInfo, normalizeSide, zonesOf,
     defaultSpeciesGroups, groupsFromCSV, groupsToCSV, resolveSpecies, lookupTaxon, fillTaxa, prepare, filterLongs, speciesNotes, fauna, mni, mniDefault, chromatic,
-    elements, sex, age, marks, marksCompare, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
+    elements, sex, age, marks, marksCompare, marksCompareSets, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
     LEMOINE, SYSTEMS, defaultWearScore, scoresOf, toothClasses, lemoineAssign, lemoineSummary, ownSystem,
     MAIN_TEETH, MARK_ITEMS, MOLAR_ITEMS, ALL_MI, SEX_ROWS, SEX_ZH, elementZh, boneZh, craniumNote, REGION_ORDER, NON_TAXON, RANKS, DEFAULT_ELEMENTS, DEFAULT_ALIASES, DEFAULT_TAXA,
   };

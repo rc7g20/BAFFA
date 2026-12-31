@@ -17,6 +17,7 @@
 | 年齡 | 齒位磨耗整合；磨耗寫法 → Lemoine 分數（可修改）；Lemoine et al. (2014) Specific／Simplified-A／Simplified-B 年齡組；存活曲線與死亡率，可依文化層等欄位分組比較；清單有「年齡分級」欄時，也可改用記錄者自己的分級（並列出與 Lemoine 年齡組的對照表） |
 | 表面痕 | 切割、燒炙、啃咬依骨骼部位的樞紐表；不同寫法可歸類；可比較不同物種（整體、骨骼區域或骨骼部位） |
 | 臼齒測量 | 豬 M1／M2／M3 的 GL、WA、WP、WM；可換算為 B（最大寬，取 WA、WP〔M3 另含 WM〕中較大者並標示來源，只有一個寬度值時加 *），以 B 繪圖時圖下自動加註；疑似離群標示；散點圖與直方圖 |
+| 組別比較 | 自訂兩組以上的條件（例如 發掘區 A、B、C 對 E、H），各分頁並列比較；可選用統計檢定（卡方／Fisher、Kolmogorov–Smirnov、Mann–Whitney／Kruskal–Wallis、Welch）並設定 α |
 
 圖表可調整圖型、顏色、**非顏色的填滿圖樣**（斜線、點點、交叉、方格…，適合黑白印刷）、點形狀、虛線、透明度、堆疊、座標範圍等，並匯出 PNG（可指定公分＋DPI，會寫入 DPI 資訊）或 SVG。表格可直接複製貼到試算表，或匯出 CSV。標題、圖例與類別文字都可修改；骨骼部位以正體中文顯示。
 
@@ -87,7 +88,9 @@ Grant, A. (1982). The use of tooth wear as a guide to the age of domestic ungula
 |---|---|
 | `core.js` | 讀檔、名稱正規化、各項分析的計算規則 |
 | `charts.js` | SVG 圖表與 PNG／SVG 匯出 |
+| `stats.js` | 統計檢定 |
 | `ui.js` | 介面 |
+| `compare.js` | 組別比較 |
 | `xlsx.js` | xlsx 讀取（使用瀏覽器內建的解壓縮，無外部函式庫） |
 | `template.html` | 頁面與樣式 |
 

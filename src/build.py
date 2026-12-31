@@ -10,7 +10,7 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 t = open(os.path.join(here, "template.html"), encoding="utf-8").read()
-for key, fn in [("XLSX", "xlsx.js"), ("CORE", "core.js"), ("CHARTS", "charts.js"), ("UI", "ui.js")]:
+for key, fn in [("XLSX", "xlsx.js"), ("CORE", "core.js"), ("STATS", "stats.js"), ("CHARTS", "charts.js"), ("UI", "ui.js"), ("COMPARE", "compare.js")]:
     t = t.replace(f"<script>/*{key}*/</script>", "<script>\n" + open(os.path.join(here, fn), encoding="utf-8").read() + "\n</script>")
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(here), "BAFFA.html")
 open(out, "w", encoding="utf-8").write(t)

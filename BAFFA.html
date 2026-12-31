@@ -129,6 +129,14 @@ dialog .f{display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center
 .ctl{display:flex;gap:6px;align-items:center;font-size:13.5px}
 .segs button{border-radius:0;margin-left:-1px}.segs button:first-child{border-radius:7px 0 0 7px}.segs button:last-child{border-radius:0 7px 7px 0}
 .segs button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600;position:relative}
+.cmpgrp{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:6px 8px;margin:8px 0;background:#fbf9f5}
+.cmpgrp.offg{opacity:.55}
+.cmpgrp .ghead{display:flex;gap:6px;align-items:center}
+.cmpgrp .ghead input[type=text]{flex:1;min-width:0}
+.cmpgrp summary{font-size:13px;margin:4px 0}
+.cmpgrp .vals{max-height:180px}
+.modebar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 8px}
+td.sig{font-weight:700;color:var(--accent)}
 .helptext{font-size:13px;line-height:1.7}
 .helptext li{margin:3px 0}
 </style>
@@ -173,6 +181,7 @@ dialog .f{display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center
           <div class="row" style="margin-top:10px">
             <select id="addFilterSel"><option value="">＋ 新增篩選欄位…</option></select>
           </div>
+          <div class="filter" id="cmpBox"></div>
           <div class="filter">
             <button id="saveBtn" style="width:100%">儲存設定到「分析結果」</button>
             <div class="muted" id="saveStatus" style="margin-top:4px"></div>
@@ -1699,8 +1708,10 @@ n/a,-
   /** 不同物種的表面痕比較。各物種用 marks() 分別計算，所以數字與單一物種的結果相同。
       overall：每個物種一列；parts：每個部位（by="el"）或區域（by="region"）一列，v[物種] = {n: 有紀錄件數, tot: NISP, pct}。
       cat：只看某一類（空白＝全部有紀錄者）；該物種沒有這個部位時 pct 為 null */
-  function marksCompare(rows, sps, item, mapping = {}, by = "el", cat = "") {
-    const per = sps.map((sp) => ({ sp, res: marks(rows, sp, item, mapping) }));
+  const marksCompare = (rows, sps, item, mapping = {}, by = "el", cat = "") => marksCompareSets(sps.map((sp) => ({ name: sp, rows, sp })), item, mapping, by, cat);
+  /** 同上，但每一組可以有自己的紀錄（組別比較）：sets＝[{name: 組名, rows, sp: 物種}]，overall 的「物種」欄為組名 */
+  function marksCompareSets(sets, item, mapping = {}, by = "el", cat = "") {
+    const sps = sets.map((x) => x.name), per = sets.map((x) => ({ sp: x.name, res: marks(x.rows, x.sp, item, mapping) }));
     const tot = new Map();
     for (const { res } of per) for (const c of res.cols) tot.set(c, (tot.get(c) || 0) + res.total[c]);
     const cols = [...tot].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
@@ -1853,12 +1864,241 @@ n/a,-
   return {
     parseCSV, fromMatrix, taxOf, FIELDS, TAXON_LEVELS, detectFields, applyFields, isKnownElement, lookupElement, toCSV, groupBy, sum, uniq, qtyOf, makeConfig, normalizeElement, elementInfo, normalizeSide, zonesOf,
     defaultSpeciesGroups, groupsFromCSV, groupsToCSV, resolveSpecies, lookupTaxon, fillTaxa, prepare, filterLongs, speciesNotes, fauna, mni, mniDefault, chromatic,
-    elements, sex, age, marks, marksCompare, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
+    elements, sex, age, marks, marksCompare, marksCompareSets, molars, describe, normPos, normMark, wearRank, jawOfValue, splitPos, deriveB, bNotes,
     LEMOINE, SYSTEMS, defaultWearScore, scoresOf, toothClasses, lemoineAssign, lemoineSummary, ownSystem,
     MAIN_TEETH, MARK_ITEMS, MOLAR_ITEMS, ALL_MI, SEX_ROWS, SEX_ZH, elementZh, boneZh, craniumNote, REGION_ORDER, NON_TAXON, RANKS, DEFAULT_ELEMENTS, DEFAULT_ALIASES, DEFAULT_TAXA,
   };
 })();
 if (typeof module !== "undefined") module.exports = Core;
+
+</script>
+<script>
+// ============================================================================
+// 統計檢定（純函式，不碰 DOM；node 可 require）。以 R 核對過，見 CLAUDE.md
+// ============================================================================
+"use strict";
+const Stats = (() => {
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+
+  // ---------------------------------------------------------------- 分布函數
+  const LG = [676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  function lgamma(x) {
+    if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+    x -= 1; let a = 0.99999999999980993; const t = x + 7.5;
+    LG.forEach((c, i) => (a += c / (x + i + 1)));
+    return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+  }
+  /** 不完全 gamma 函數的上尾 Q(a, x) */
+  function gammaQ(a, x) {
+    if (!(x > 0)) return 1;
+    const lead = Math.exp(-x + a * Math.log(x) - lgamma(a));
+    if (x < a + 1) {
+      let ap = a, d = 1 / a, s = d;
+      for (let i = 0; i < 10000; i++) { ap += 1; d *= x / ap; s += d; if (Math.abs(d) < Math.abs(s) * 1e-15) break; }
+      return Math.max(0, 1 - s * lead);
+    }
+    let b = x + 1 - a, c = 1e300, d = 1 / b, hh = d;
+    for (let i = 1; i < 10000; i++) {
+      const an = -i * (i - a); b += 2;
+      d = an * d + b; if (Math.abs(d) < 1e-300) d = 1e-300;
+      c = b + an / c; if (Math.abs(c) < 1e-300) c = 1e-300;
+      d = 1 / d; const del = d * c; hh *= del; if (Math.abs(del - 1) < 1e-15) break;
+    }
+    return hh * lead;
+  }
+  const chi2P = (x, df) => gammaQ(df / 2, x / 2);              // 卡方上尾
+  const normP2 = (z) => gammaQ(0.5, (z * z) / 2);              // 常態雙尾
+  /** 正規化不完全 beta 函數 I_x(a, b) */
+  function betaI(x, a, b) {
+    if (x <= 0) return 0; if (x >= 1) return 1;
+    const lead = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+    const cf = (x, a, b) => {
+      let c = 1, d = 1 - ((a + b) * x) / (a + 1); if (Math.abs(d) < 1e-300) d = 1e-300; d = 1 / d; let hh = d;
+      for (let m = 1; m < 10000; m++) {
+        let aa = (m * (b - m) * x) / ((a - 1 + 2 * m) * (a + 2 * m));
+        d = 1 + aa * d; if (Math.abs(d) < 1e-300) d = 1e-300; c = 1 + aa / c; if (Math.abs(c) < 1e-300) c = 1e-300; d = 1 / d; hh *= d * c;
+        aa = (-(a + m) * (a + b + m) * x) / ((a + 2 * m) * (a + 1 + 2 * m));
+        d = 1 + aa * d; if (Math.abs(d) < 1e-300) d = 1e-300; c = 1 + aa / c; if (Math.abs(c) < 1e-300) c = 1e-300; d = 1 / d;
+        const del = d * c; hh *= del; if (Math.abs(del - 1) < 1e-15) break;
+      }
+      return hh;
+    };
+    return x < (a + 1) / (a + b + 2) ? (lead * cf(x, a, b)) / a : 1 - (lead * cf(1 - x, b, a)) / b;
+  }
+  const tP2 = (t, df) => betaI(df / (df + t * t), df / 2, 0.5);                    // t 雙尾
+  const fP = (f, d1, d2) => (f <= 0 ? 1 : betaI(d2 / (d2 + d1 * f), d2 / 2, d1 / 2));   // F 上尾
+  /** 雙尾 α 的常態臨界值 */
+  function zCrit(alpha) { let lo = 0, hi = 40; for (let i = 0; i < 100; i++) { const m = (lo + hi) / 2; normP2(m) > alpha ? (lo = m) : (hi = m); } return (lo + hi) / 2; }
+
+  // ---------------------------------------------------------------- 隨機（固定種子：同樣的資料每次結果相同）
+  function rng(seed = 20261231) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  let LF = new Float64Array([0, 0]);
+  function lfact(n) {      // ln(n!)，查表
+    if (n >= LF.length) { const m = Math.max(n + 1, LF.length * 2), t = new Float64Array(m); t.set(LF); for (let i = LF.length; i < m; i++) t[i] = t[i - 1] + Math.log(i); LF = t; }
+    return LF[n];
+  }
+  const hyperP = (x, n, K, N) => Math.exp(lfact(K) - lfact(x) - lfact(K - x) + lfact(N - K) - lfact(n - x) - lfact(N - K - n + x) - lfact(N) + lfact(n) + lfact(N - n));
+  /** 超幾何分布抽樣：N 個中有 K 個成功，抽 n 個，傳回成功數（由眾數往兩側找） */
+  function rHyper(n, K, N, rand) {
+    const lo = Math.max(0, n + K - N), hi = Math.min(n, K);
+    if (lo === hi) return lo;
+    const mode = Math.min(hi, Math.max(lo, Math.floor(((n + 1) * (K + 1)) / (N + 2))));
+    let u = rand(), up = mode, dn = mode, pu = hyperP(mode, n, K, N), pd = pu;
+    u -= pu; if (u <= 0) return mode;
+    for (;;) {
+      let moved = false;
+      if (up < hi) { pu *= ((K - up) * (n - up)) / ((up + 1) * (N - K - n + up + 1)); up += 1; u -= pu; if (u <= 0) return up; moved = true; }
+      if (dn > lo) { pd *= (dn * (N - K - n + dn)) / ((K - dn + 1) * (n - dn + 1)); dn -= 1; u -= pd; if (u <= 0) return dn; moved = true; }
+      if (!moved) return mode;   // 捨入誤差
+    }
+  }
+  /** 固定列與欄合計，隨機產生列聯表 */
+  function randTable(R, C, rand) {
+    const left = R.slice(), out = R.map(() => new Array(C.length)); let N = sum(R);
+    for (let j = 0; j < C.length; j++) {
+      if (j === C.length - 1) { left.forEach((x, i) => (out[i][j] = x)); break; }
+      let need = C[j], pool = N;
+      for (let i = 0; i < R.length; i++) {
+        const x = i === R.length - 1 ? need : need ? rHyper(need, left[i], pool, rand) : 0;
+        out[i][j] = x; pool -= left[i]; left[i] -= x; need -= x;
+      }
+      N -= C[j];
+    }
+    return out;
+  }
+  const mcP = (hit, B) => (hit + 1) / (B + 1);
+
+  // ---------------------------------------------------------------- 列聯表：卡方／Fisher
+  const chiOf = (m, E) => { let x = 0; for (let i = 0; i < m.length; i++) for (let j = 0; j < m[i].length; j++) x += (m[i][j] - E[i][j]) ** 2 / E[i][j]; return x; };
+  const cache = new Map();
+  function memo(key, f) { if (cache.has(key)) return cache.get(key); const v = f(); if (cache.size > 4000) cache.clear(); cache.set(key, v); return v; }
+  /** mat[列][欄] 為件數；欄＝組別。2×2 用 Fisher 精確檢定；期望值太小時以模擬求 p；其餘用卡方近似。
+      太少而不能檢定時傳回 { skip: 原因 } */
+  function table(mat0) {
+    let m = mat0.map((r) => r.map((x) => Math.round(x || 0)));
+    if (m.length && m[0].some((_, j) => !sum(m.map((r) => r[j])))) return { skip: "有組別沒有資料" };
+    m = m.filter((r) => sum(r) > 0);
+    if (m.length < 2) return { skip: "只有一個類別有資料" };
+    if (m[0].length < 2) return { skip: "少於兩組" };
+    return memo("T" + JSON.stringify(m), () => {
+      const R = m.map(sum), C = m[0].map((_, j) => sum(m.map((r) => r[j]))), N = sum(R);
+      const E = R.map((r) => C.map((c) => (r * c) / N)), x2 = chiOf(m, E), df = (R.length - 1) * (C.length - 1);
+      // 效果量：偏差校正的 Cramér’s V（Bergsma 2013）。未校正的 V 在類別多、件數少時（例如 MNI）會虛高
+      const cells = E.flat(), rr = R.length - (R.length - 1) ** 2 / (N - 1), cc = C.length - (C.length - 1) ** 2 / (N - 1), k = Math.min(rr, cc) - 1;
+      const V = N > 1 && k > 0 ? Math.min(1, Math.sqrt(Math.max(0, x2 / N - df / (N - 1)) / k)) : 0;
+      const base = { stat: x2, statName: "χ²", df, n: N, effect: V, effectName: "Cramér’s V", size: sizeOf(V * Math.sqrt(Math.min(R.length, C.length) - 1), [0.1, 0.3, 0.5]) };
+      if (R.length === 2 && C.length === 2) return { ...base, statName: "", stat: null, df: null, method: "Fisher 精確檢定", p: fisher(m) };
+      const sparse = cells.filter((x) => x < 5).length > 0.2 * cells.length || Math.min(...cells) < 1;
+      if (!sparse) return { ...base, method: "卡方檢定", p: chi2P(x2, df) };
+      // 期望值太小：固定邊際合計的蒙地卡羅模擬（同 R 的 chisq.test(simulate.p.value = TRUE)）
+      const cost = sum(cells.map((x) => 6 + Math.sqrt(x))), B = Math.max(1999, Math.min(9999, Math.floor(3e7 / cost / 1000) * 1000 - 1));
+      const rand = rng(); let hit = 0;
+      for (let b = 0; b < B; b++) if (chiOf(randTable(R, C, rand), E) >= x2 * (1 - 1e-9)) hit += 1;
+      return { ...base, method: `卡方檢定（模擬 ${B} 次）`, df: null, p: mcP(hit, B), sim: B };
+    });
+  }
+  function fisher([[a, b], [c, d]]) {
+    const K = a + b, n = a + c, N = a + b + c + d, p0 = hyperP(a, n, K, N) * (1 + 1e-7); let p = 0;
+    for (let x = Math.max(0, n + K - N); x <= Math.min(n, K); x++) { const q = hyperP(x, n, K, N); if (q <= p0) p += q; }
+    return Math.min(1, p);
+  }
+  /** 調整後標準化殘差：正＝該組在這一列偏高 */
+  function residuals(mat) {
+    const R = mat.map(sum), C = mat[0].map((_, j) => sum(mat.map((r) => r[j]))), N = sum(R);
+    return mat.map((r, i) => r.map((x, j) => { const e = (R[i] * C[j]) / N, v = e * (1 - R[i] / N) * (1 - C[j] / N); return v > 0 ? (x - e) / Math.sqrt(v) : 0; }));
+  }
+  const sizeOf = (v, [a, b, c]) => (v < a ? "極小" : v < b ? "小" : v < c ? "中" : "大");
+
+  // ---------------------------------------------------------------- 連續或有次序的數值
+  const MIN_N = 3;      // 每組至少幾件才檢定
+  const few = (gs) => (gs.length < 2 ? "少於兩組" : gs.some((g) => g.length < MIN_N) ? `有組別少於 ${MIN_N} 件` : "");
+  function ranks(xs) {
+    const idx = xs.map((x, i) => i).sort((a, b) => xs[a] - xs[b]), r = new Array(xs.length); let ties = 0;
+    for (let i = 0; i < idx.length;) { let j = i; while (j + 1 < idx.length && xs[idx[j + 1]] === xs[idx[i]]) j++; const t = j - i + 1; for (let k = i; k <= j; k++) r[idx[k]] = (i + j) / 2 + 1; ties += t ** 3 - t; i = j + 1; }
+    return { r, ties };
+  }
+  const shuffle = (a, rand) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+  /** Mann–Whitney U（雙尾）。無同分且樣本小：精確；有同分且樣本小：隨機排列；其餘：常態近似（含同分與連續性校正） */
+  function mannWhitney(x, y) {
+    const bad = few([x, y]); if (bad) return { skip: bad };
+    return memo("M" + JSON.stringify([x, y]), () => {
+      const n1 = x.length, n2 = y.length, N = n1 + n2, { r, ties } = ranks(x.concat(y));
+      const U = sum(r.slice(0, n1)) - (n1 * (n1 + 1)) / 2, mu = (n1 * n2) / 2, rb = (2 * U) / (n1 * n2) - 1;
+      const base = { stat: U, statName: "U", df: null, n: N, effect: rb, effectName: "r", size: sizeOf(Math.abs(rb), [0.1, 0.3, 0.5]) };
+      if (ties === N ** 3 - N) return { ...base, method: "Mann–Whitney U", p: 1 };
+      if (!ties && n1 < 50 && n2 < 50) {
+        // U 的精確分布：cnt[i][u] ＝ 前 j 個數中取 i 個時 U＝u 的組合數
+        let cnt = Array.from({ length: n1 + 1 }, () => new Float64Array(n1 * n2 + 1)); cnt[0][0] = 1;
+        for (let j = 1; j <= N; j++) for (let i = Math.min(n1, j); i >= 1; i--) { const add = j - i; if (add > n2) continue; for (let u = n1 * n2; u >= add; u--) cnt[i][u] += cnt[i - 1][u - add]; }
+        const tot = cnt[n1].reduce((a, b) => a + b, 0), lo = Math.min(U, n1 * n2 - U); let p = 0;
+        for (let u = 0; u <= lo; u++) p += cnt[n1][u];
+        return { ...base, method: "Mann–Whitney U（精確）", p: Math.min(1, (2 * p) / tot) };
+      }
+      if (Math.min(n1, n2) < 10) {
+        const B = 9999, rand = rng(), a = r.slice(), d0 = Math.abs(U - mu) - 1e-9; let hit = 0;
+        for (let b = 0; b < B; b++) { shuffle(a, rand); let s = 0; for (let i = 0; i < n1; i++) s += a[i]; if (Math.abs(s - (n1 * (n1 + 1)) / 2 - mu) >= d0) hit += 1; }
+        return { ...base, method: `Mann–Whitney U（隨機排列 ${B} 次）`, p: mcP(hit, B), sim: B };
+      }
+      const sd = Math.sqrt(((n1 * n2) / 12) * (N + 1 - ties / (N * (N - 1)))), z = Math.max(0, Math.abs(U - mu) - 0.5) / sd;
+      return { ...base, method: "Mann–Whitney U", p: normP2(z) };
+    });
+  }
+  /** Kruskal–Wallis：三組以上；有組別少於 5 件時用隨機排列 */
+  function kruskal(gs) {
+    const bad = few(gs); if (bad) return { skip: bad };
+    return memo("K" + JSON.stringify(gs), () => {
+      const N = sum(gs.map((g) => g.length)), { r, ties } = ranks(gs.flat()), c = 1 - ties / (N ** 3 - N);
+      const H = (a) => { let i = 0, s = 0; for (const g of gs) { let t = 0; for (let k = 0; k < g.length; k++) t += a[i++]; s += (t * t) / g.length; } return ((12 / (N * (N + 1))) * s - 3 * (N + 1)) / c; };
+      if (c <= 0) return { method: "Kruskal–Wallis", stat: 0, statName: "H", df: gs.length - 1, n: N, p: 1, effect: 0, effectName: "ε²", size: "極小" };
+      const h = Math.max(0, H(r)), e2 = h / (N - 1), base = { stat: h, statName: "H", df: gs.length - 1, n: N, effect: e2, effectName: "ε²", size: sizeOf(e2, [0.01, 0.06, 0.14]) };
+      if (gs.every((g) => g.length >= 5)) return { ...base, method: "Kruskal–Wallis", p: chi2P(h, gs.length - 1) };
+      const B = 9999, rand = rng(), a = r.slice(); let hit = 0;
+      for (let b = 0; b < B; b++) if (H(shuffle(a, rand)) >= h - 1e-9) hit += 1;
+      return { ...base, df: null, method: `Kruskal–Wallis（隨機排列 ${B} 次）`, p: mcP(hit, B), sim: B };
+    });
+  }
+  const meanVar = (g) => { const m = sum(g) / g.length; return [m, sum(g.map((x) => (x - m) ** 2)) / (g.length - 1)]; };
+  /** Welch t 檢定（兩組）／Welch 變異數分析（三組以上）：不假設各組變異數相等 */
+  function welch(gs) {
+    const bad = few(gs); if (bad) return { skip: bad };
+    const mv = gs.map(meanVar), n = gs.map((g) => g.length), N = sum(n), k = gs.length;
+    if (mv.some(([, v]) => !(v > 0))) return { skip: "有組別的數值完全相同" };
+    if (k === 2) {
+      const [a, b] = [mv[0][1] / n[0], mv[1][1] / n[1]], t = (mv[0][0] - mv[1][0]) / Math.sqrt(a + b), df = (a + b) ** 2 / (a * a / (n[0] - 1) + b * b / (n[1] - 1));
+      const sp = Math.sqrt(((n[0] - 1) * mv[0][1] + (n[1] - 1) * mv[1][1]) / (N - 2)), g = ((mv[0][0] - mv[1][0]) / sp) * (1 - 3 / (4 * (N - 2) - 1));
+      return { method: "Welch t 檢定", stat: t, statName: "t", df, n: N, p: tP2(t, df), effect: g, effectName: "Hedges’ g", size: sizeOf(Math.abs(g), [0.2, 0.5, 0.8]) };
+    }
+    const w = mv.map(([, v], i) => n[i] / v), W = sum(w), mw = sum(mv.map(([m], i) => m * w[i])) / W, h = sum(w.map((x, i) => (1 - x / W) ** 2 / (n[i] - 1)));
+    const F = sum(mv.map(([m], i) => w[i] * (m - mw) ** 2)) / (k - 1) / (1 + (2 * (k - 2) * h) / (k * k - 1)), d2 = (k * k - 1) / (3 * h);
+    const gm = sum(gs.flat()) / N, ssb = sum(mv.map(([m], i) => n[i] * (m - gm) ** 2)), eta = ssb / (ssb + sum(mv.map(([, v], i) => v * (n[i] - 1))));
+    return { method: "Welch 變異數分析", stat: F, statName: "F", df: [k - 1, d2], n: N, p: fP(F, k - 1, d2), effect: eta, effectName: "η²", size: sizeOf(eta, [0.01, 0.06, 0.14]) };
+  }
+  /** 兩組有次序的件數（由年輕到年老）的 Kolmogorov–Smirnov 檢定；同分多，所以 p 用固定邊際合計的隨機排列求 */
+  function ksOrdered(a, b) {
+    const n1 = sum(a), n2 = sum(b);
+    if (n1 < MIN_N || n2 < MIN_N) return { skip: `有組別少於 ${MIN_N} 件` };
+    return memo("S" + JSON.stringify([a, b]), () => {
+      const D = (g) => { let c = 0, d = 0, best = 0, at = 0; for (let i = 0; i < a.length; i++) { c += g(i, 0) / n1; d += g(i, 1) / n2; if (Math.abs(c - d) > best + 1e-12) { best = Math.abs(c - d); at = i; } } return [best, at]; };
+      const [d0, at] = D((i, j) => (j ? b[i] : a[i])), R = a.map((x, i) => x + b[i]), B = 9999, rand = rng(); let hit = 0;
+      for (let k = 0; k < B; k++) { const t = randTable(R, [n1, n2], rand); if (D((i, j) => t[i][j])[0] >= d0 - 1e-9) hit += 1; }
+      return { method: `Kolmogorov–Smirnov（隨機排列 ${B} 次）`, stat: d0, statName: "D", df: null, n: n1 + n2, p: mcP(hit, B), sim: B, at, effect: d0, effectName: "D", size: "" };
+    });
+  }
+
+  // ---------------------------------------------------------------- 多重比較校正
+  /** ps 可含 null（未檢定）；method：holm／bonferroni／none */
+  function adjust(ps, method = "holm") {
+    const idx = ps.map((p, i) => i).filter((i) => ps[i] !== null && ps[i] !== undefined), m = idx.length, out = ps.map(() => null);
+    if (method === "none") idx.forEach((i) => (out[i] = ps[i]));
+    else if (method === "bonferroni") idx.forEach((i) => (out[i] = Math.min(1, ps[i] * m)));
+    else { let cur = 0; idx.sort((a, b) => ps[a] - ps[b]).forEach((i, k) => { cur = Math.max(cur, Math.min(1, ps[i] * (m - k))); out[i] = cur; }); }
+    return out;
+  }
+  const median = (v) => { if (!v.length) return null; const s = v.slice().sort((a, b) => a - b), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+
+  return { table, residuals, mannWhitney, kruskal, welch, ksOrdered, adjust, zCrit, median, chi2P, normP2, tP2, fP, MIN_N };
+})();
+if (typeof module !== "undefined") module.exports = Stats;
 
 </script>
 <script>
@@ -2342,7 +2582,7 @@ if (typeof module !== "undefined") module.exports = Charts;
 // 介面
 // ============================================================================
 "use strict";
-const APP_VERSION = "1.4.0（2026-12-30）";
+const APP_VERSION = "1.5.0（2026-12-31）";
 const $ = (id) => document.getElementById(id);
 const escH = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function h(tag, attrs = {}, ...kids) {
@@ -2429,7 +2669,7 @@ const S = {
   parsedDir: null, folderIndex: null, longCache: {}, dirty: false, tab: "fauna",
   settings: null,
 };
-const blankSettings = () => ({ version: 1, filterCols: [], filters: {}, mniOverride: {}, markMap: {}, wearMap: {}, sexOverride: {}, molarExclude: {}, charts: {}, ui: {} });
+const blankSettings = () => ({ version: 1, filterCols: [], filters: {}, mniOverride: {}, markMap: {}, wearMap: {}, sexOverride: {}, molarExclude: {}, charts: {}, ui: {}, compare: { on: false, groups: [], alpha: 0.05, adj: "holm" } });
 const sitePath = (p) => [S.site, p].filter(Boolean).join("/");
 // 顯示用的中文名稱（內部與設定檔仍用標準名稱）；滑鼠移到明細表的骨骼上可看清單原文
 const zhEl = (el) => (el ? Core.elementZh(S.cfg, el) : "");
@@ -2781,7 +3021,7 @@ function buildFilters() {
   sel.innerHTML = `<option value="">＋ 新增篩選欄位…</option>` + S.header.filter((c) => !S.settings.filterCols.includes(c) && !skip.has(c) && !/\.\d+$/.test(c))
     .map((c) => `<option>${escH(c)}</option>`).join("");
   sel.onchange = () => { if (sel.value) { S.settings.filterCols.push(sel.value); markDirty(); buildFilters(); } };
-  applyFilters();
+  applyFilters(); buildCmpGroups();
 }
 
 // ---------------------------------------------------------------- 儲存設定
@@ -3079,13 +3319,15 @@ async function renderTab() {
   const tab = S.tab, head = h("div"), body = h("div");
   const scroll = window.scrollY;
   $("tabBody").replaceChildren(head, body);
+  const cmp = tab !== "help" && cmpOn();   // 組別比較（compare.js）
   if (tab !== "help") {
+    head.append(modeBar());
     const fb = filterBanner(); if (fb) head.append(fb);
     const none = !S.view.length ? "目前的篩選條件下沒有任何紀錄，請調整左側「資料篩選」。"
       : SP_TABS.includes(tab) && !speciesOptions().length ? "目前的篩選條件下沒有可分析的物種（只有 UN／不明或體型分級），請調整左側「資料篩選」。" : "";
     if (none) { body.append(h("div", { class: "notice" }, none)); return; }
   }
-  try { await RENDER[tab](body); } catch (e) { console.error(e); body.append(h("div", { class: "notice" }, "發生錯誤：" + e.message)); }
+  try { await (cmp ? renderCompare(tab, body) : RENDER[tab](body)); } catch (e) { console.error(e); body.append(h("div", { class: "notice" }, "發生錯誤：" + e.message)); }
   if (!body.isConnected) return;
   for (const t of nameNotes(tab)) head.append(h("div", { class: "notice" }, "提醒：" + t));
   window.scrollTo(0, scroll);
@@ -3106,7 +3348,7 @@ function filterBanner() {
 /** 目前分頁用到的物種中，名稱需要提醒者 */
 function nameNotes(tab) {
   if (tab === "help" || (tab === "fauna" && ui("fauna").level !== "物種")) return [];
-  const rows = SP_TABS.includes(tab) ? S.view.filter((r) => (tab === "marks" && ui("marks").mode === "cmp" ? (ui("marks").cmpSp || []).includes(r._sp) : r._sp === ui(tab).sp)) : S.view;
+  const rows = SP_TABS.includes(tab) ? S.view.filter((r) => (tab === "marks" && !cmpOn() && ui("marks").mode === "cmp" ? (ui("marks").cmpSp || []).includes(r._sp) : r._sp === ui(tab).sp)) : S.view;
   return Core.speciesNotes(Core.uniq(rows.map((r) => r.物種)));
 }
 /** 長表套用篩選後的說明（年齡、臼齒） */
@@ -3117,6 +3359,12 @@ function longNote(lf) {
 const RENDER = {};
 
 // ===== 物種相 =====
+/** 某分類層級的名稱合併與排序設定 */
+function levelGroups(lvl) {
+  if (lvl === "物種") return S.groups;
+  S.settings.levelGroups ||= {};
+  return (S.settings.levelGroups[lvl] = Core.defaultSpeciesGroups(S.rows, S.settings.levelGroups[lvl] || null, lvl).groups);
+}
 RENDER.fauna = (body) => {
   const u = ui("fauna");
   u.value ||= "NISP"; u.hideNonTaxon ??= true; u.level ||= "物種";
@@ -3130,12 +3378,7 @@ RENDER.fauna = (body) => {
   if (u.scopeCol && u.scopeVal) rowsF = rowsF.filter((r) => (r[u.scopeCol] ?? "") === u.scopeVal);
   const scopeVals = u.scopeCol ? [...Core.groupBy(S.view, (r) => r[u.scopeCol] ?? "")].map(([v, rs]) => [v, rs.length]).sort((a, b) => b[1] - a[1]) : [];
   // 物種層級使用「物種對照表」；其他層級各自有一份合併／排序設定（存在網頁工具設定中）
-  let G;
-  if (lvl === "物種") G = S.groups;
-  else {
-    S.settings.levelGroups ||= {};
-    G = S.settings.levelGroups[lvl] = Core.defaultSpeciesGroups(S.rows, S.settings.levelGroups[lvl] || null, lvl).groups;
-  }
+  const G = levelGroups(lvl);
   const setG = (ng) => { if (lvl === "物種") S.groups = ng; else S.settings.levelGroups[lvl] = ng; };
   const higher = Core.TAXON_LEVELS.slice(0, Core.TAXON_LEVELS.indexOf(lvl)).filter((c) => S.rows.some((r) => r[c]));
   u.taxCols = (u.taxCols || []).filter((c) => higher.includes(c));
@@ -3428,6 +3671,16 @@ async function longsFor(sp) {
   }
   return (S.longCache[sp] = longs);
 }
+const wearScoreOf = (raw) => { const wm = (S.settings.wearMap ||= {}); return raw in wm ? wm[raw] : Core.defaultWearScore(raw).expr; };
+/** 每一列依各系統判定年齡組；自訂＝記錄者自己的年齡分級 */
+function ageAssign(rows) {
+  for (const r of rows) for (const sys of Core.SYSTEMS) { const a = Core.lemoineAssign(r, sys, wearScoreOf); r["_" + sys] = a; r[sys] = a.cls || ""; }
+  for (const r of rows) { r.自訂 = r.年齡分級 || ""; r._自訂 = { cls: r.自訂 || null, note: r.自訂 ? "" : /年齡分級不一致/.test(r.檢查) ? "年齡分級不一致" : "沒有年齡分級" }; }
+  return rows;
+}
+/** 年齡組的顯示文字：LS＝該系統的 {order, ages} */
+const ageAutoLab = (u, LS, c) => (!LS.ages[c] || u.axis === "group" ? c : u.axis === "both" ? `${c}（${LS.ages[c]}）` : LS.ages[c]);
+const ageLab = (u, sys, LS, c) => ((u.names || {})[sys] && u.names[sys][c]) || ageAutoLab(u, LS, c);
 RENDER.age = async (body) => {
   const u = ui("age");
   const top = h("div", { class: "row" }, speciesSelect("age", "Sus"));
@@ -3438,7 +3691,7 @@ RENDER.age = async (body) => {
   const lf = Core.filterLongs(longs, S.view, S.rows);   // 長表是整個遺址的資料，要另外套用左側篩選
   const res = Core.age(S.view, S.cfg, sp, lf.longs);
   const wm = (S.settings.wearMap ||= {});
-  const scoreOf = (raw) => (raw in wm ? wm[raw] : Core.defaultWearScore(raw).expr);
+  const scoreOf = wearScoreOf;
   // 記錄者自己的年齡分級（欄位對照中的「年齡分級」）：有資料時才出現「自訂」選項
   const hasOwn = res.table.some((r) => r.年齡分級);
   if (u.sys === "自訂" && !hasOwn) u.sys = "Simplified-B";
@@ -3449,16 +3702,14 @@ RENDER.age = async (body) => {
     h("span", { class: "ctl" }, "年齡組系統 "), segs([...Core.SYSTEMS.map((x) => [x, x]), ...(hasOwn ? [["自訂", "自訂（年齡分級欄）"]] : [])], u.sys, (v) => { if (v !== "自訂") u.lemCmp = v; u.sys = v; markDirty(); renderTab(); }));
   const rows = res.table.filter((r) => u.jaw === "全部" || (r.上下顎 || "不明") === u.jaw);
   // --- Lemoine 判定
-  for (const r of rows) for (const sys of Core.SYSTEMS) { const a = Core.lemoineAssign(r, sys, scoreOf); r["_" + sys] = a; r[sys] = a.cls || ""; }
-  for (const r of rows) { r.自訂 = r.年齡分級 || ""; r._自訂 = { cls: r.自訂 || null, note: r.自訂 ? "" : /年齡分級不一致/.test(r.檢查) ? "年齡分級不一致" : "沒有年齡分級" }; }
+  ageAssign(rows);
   const OWN = Core.ownSystem(rows.map((r) => r.自訂), u.ownOrder || "");
   const sysArg = isOwn ? OWN : u.sys;
   // 使用者自訂的年齡組名稱（依系統分開存，所有物種共用）；只改顯示，不影響判定
   const names = u.names ||= {};
   const nm = (sys, c) => (names[sys] && names[sys][c]) || c;
   const setName = (sys, c, v) => { const t = (names[sys] ||= {}); if (v.trim() && v.trim() !== c) t[c] = v.trim(); else delete t[c]; if (!Object.keys(t).length) delete names[sys]; markDirty(); renderTab(); };
-  const autoLab = (LS, c) => (!LS.ages[c] || u.axis === "group" ? c : u.axis === "both" ? `${c}（${LS.ages[c]}）` : LS.ages[c]);
-  const labOf = (sys, LS, c) => (names[sys] && names[sys][c]) || autoLab(LS, c);
+  const autoLab = (LS, c) => ageAutoLab(u, LS, c), labOf = (sys, LS, c) => ageLab(u, sys, LS, c);
   const assigned = rows.map((r) => r[u.sys]).filter(Boolean);
   const summ = Core.lemoineSummary(assigned, sysArg);
   const unres = rows.length - assigned.length;
@@ -3685,6 +3936,16 @@ function marksCompareView(body, u, o) {
 }
 
 // ===== 臼齒測量 =====
+/** 臼齒頁目前選的齒位、上下顎的紀錄；rows＝全部，used＝扣除使用者排除者 */
+const molarKey = (r) => r._key || `${r.流水號}|${r.齒位}`;
+function molarRows(records, u, items, jaw) {
+  const isUnsure = (r) => !(r.齒位 in Core.MOLAR_ITEMS) && /M/.test(r.齒位);
+  // B（最大寬）：可選擇不採用只有單一寬度測量值者（*）
+  for (const r of records) if (u.bNoSingle && String(r.B來源 || "").endsWith("*")) { r.B = null; r.B略過 = true; }
+  const rows = records.filter((r) => (u.tooth === "unsure" ? isUnsure(r) : r.齒位 === u.tooth) && items.some((i) => r[i] !== null && r[i] !== undefined))
+    .filter((r) => jaw === "全部" || (r.上下顎 || "不明") === jaw);
+  return { rows, used: rows.filter((r) => !S.settings.molarExclude[molarKey(r)]) };
+}
 RENDER.molars = async (body) => {
   const u = ui("molars");
   const top = h("div", { class: "row" }, speciesSelect("molars", "Sus"));
@@ -3695,16 +3956,11 @@ RENDER.molars = async (body) => {
   const lf = Core.filterLongs(longs, S.view, S.rows);
   const res = Core.molars(S.view, S.cfg, sp, lf.longs);
   const ex = S.settings.molarExclude;
-  const key = (r) => r._key || `${r.流水號}|${r.齒位}`;
-  const isUnsure = (r) => !(r.齒位 in Core.MOLAR_ITEMS) && /M/.test(r.齒位);
+  const key = molarKey;
   top.append(segs([["M1", "M1"], ["M2", "M2"], ["M3", "M3"], ["unsure", "齒位不確定"]], u.tooth, (v) => { u.tooth = v; markDirty(); renderTab(); }),
     h("span", { class: "ctl" }, "上下顎 ", h("select", { onchange: (e) => { u.jaw = e.target.value; markDirty(); renderTab(); } }, ["全部", "下顎", "上顎", "不明"].map((v) => h("option", { selected: u.jaw === v }, v)))));
   const items = u.tooth === "unsure" ? Core.ALL_MI : Core.MOLAR_ITEMS[u.tooth];
-  // B（最大寬）：可選擇不採用只有單一寬度測量值者（*）
-  for (const r of res.records) if (u.bNoSingle && String(r.B來源 || "").endsWith("*")) { r.B = null; r.B略過 = true; }
-  let rows = res.records.filter((r) => (u.tooth === "unsure" ? isUnsure(r) : r.齒位 === u.tooth) && items.some((i) => r[i] !== null && r[i] !== undefined));
-  rows = rows.filter((r) => u.jaw === "全部" || (r.上下顎 || "不明") === u.jaw);
-  const used = rows.filter((r) => !ex[key(r)]);
+  const { rows, used } = molarRows(res.records, u, items, u.jaw);
   const bText = (r) => (r.B略過 ? `（${r.B來源}，不採用）` : r.B === null || r.B === undefined ? "" : `${fmtNum(r.B)} (${r.B來源})`);
   const tbl = makeTable([
     { k: "排除", render: (r) => h("input", { type: "checkbox", checked: !!ex[key(r)], onchange: (e) => { if (e.target.checked) ex[key(r)] = true; else delete ex[key(r)]; markDirty(); renderTab(); } }), text: (r) => (ex[key(r)] ? "排除" : "") },
@@ -3758,6 +4014,8 @@ RENDER.help = (body) => {
 <li>骨骼部位一律以正體中文顯示，名稱可在 程式/設定/骨骼分類.csv 的「中文名稱」欄修改；滑鼠移到明細表的骨骼上可看清單原文。頭骨與顱骨（skull、cranium、Cran）視為同一種；齒位欄有牙齒、或備註寫明上顎或齒位的顱骨歸為上顎骨，依備註改歸的紀錄逐筆列在「處理紀錄」；寫法不確定的（例如 maxilla or mandible）與前上顎骨維持顱骨。</li>
 <li>存活曲線與死亡率圖的 X 軸預設用年齡估計，也可改成年齡組或兩者並列。各組名稱可在年齡組表格的「自訂名稱」欄修改（例如 幼年、成年）。</li>
 <li>表面痕可切換「單一物種」與「物種比較」；比較時可看物種整體、骨骼區域或骨骼部位。各物種件數不同，建議用百分比比較。</li>
+<li>組別比較：在左側「比較組別」設定兩組以上（例如 發掘區 A、B、C 一組，E、H 一組），再於分頁上方切換到「組別比較」，各分頁就會並列各組的數據與圖表。同一欄勾選多個值＝任一符合，不同欄＝都要符合；左側篩選先套用，再分組。MNI 每組各自重新計算，合併組的 MNI 不等於各區相加。</li>
+<li>統計檢定（在「組別比較」中選用，預設不採用；α 與多重比較校正可自行設定）：物種相、MNI、骨骼部位、性別、表面痕用卡方檢定，2×2 用 Fisher 精確檢定，期望值太小時用模擬 p 值；年齡用 Kolmogorov–Smirnov，也可改用 Mann–Whitney／Kruskal–Wallis；臼齒測量用 Mann–Whitney／Kruskal–Wallis，也可改用 Welch t 檢定／變異數分析。結果同時列出 p 值與效果量；NISP 件數多時很小的差別也會顯著，請一起判讀。組別有重疊時不做檢定。</li>
 <li>圖表標題、軸標題、圖例與類別文字都可在右側直接修改，留空就恢復自動文字；自訂標題中的物種名稱會隨所選物種更新。</li>
 <li>圖表右側可改顏色、填滿圖樣（斜線、點點、交叉…）與點形狀；「黑白印刷樣式」一鍵改成黑灰色＋不同圖樣。</li>
 <li>表格可「複製表格」直接貼到試算表，或「匯出 CSV」；圖表可「匯出圖檔」，PNG 可設定公分＋DPI（會寫入 DPI 資訊，置入 Word 時尺寸正確）或像素＋倍率，也可存 SVG 向量檔。</li>
@@ -3769,7 +4027,7 @@ RENDER.help = (body) => {
 <li><b>MNI部位設定.csv</b>：各物種與預設不同的 MNI 採計部位（納入 Y/N）。</li>
 <li><b>表面痕歸類.csv</b>：表面痕原始寫法 → 歸入類別。</li>
 <li><b>磨耗對照.csv</b>：磨耗原始寫法 → Lemoine 分數。</li>
-<li><b>網頁工具設定.json</b>：篩選、性別修改、臼齒排除、圖表樣式等。</li>
+<li><b>網頁工具設定.json</b>：篩選、比較組別與檢定設定、性別修改、臼齒排除、圖表樣式等。</li>
 </ul>
 <p class="muted">共用設定（所有遺址）：程式/設定/骨骼分類.csv（骨骼中文名稱、別名、區域、順序、預設 MNI 採計）、物種別名.csv（中文名、反芻類）、物種分類.csv（辨識結果與上層分類）、側別對照.csv。沒有這些檔案時使用內建預設。平板或唯讀模式下，設定存在這台裝置的瀏覽器中，可另外下載備份。</p>
 <p class="muted">版本 ${APP_VERSION}。連網開啟時會自動使用最新版，離線時使用裝置上存的版本。所有計算都在這台裝置的瀏覽器中進行，資料不會上傳。</p>
@@ -3777,7 +4035,392 @@ RENDER.help = (body) => {
 };
 
 // 測試介面
-window.ZA = { S, Core, Charts, MemFS, openRoot, loadSite, renderTab };
+window.ZA = { S, Core, Stats, Charts, MemFS, openRoot, loadSite, renderTab };
+
+</script>
+<script>
+// ============================================================================
+// 組別比較：使用者自訂組別（數量不限），各分頁並列比較，可選用統計檢定
+//   每一組都用和單一資料相同的 Core 函式、只給該組的紀錄計算，
+//   所以各組數字＝把左側篩選設成該組條件時的數字。
+// ============================================================================
+"use strict";
+const cmpCfg = () => { const c = (S.settings.compare ||= {}); c.groups ||= []; c.alpha ||= 0.05; c.adj ||= "holm"; return c; };
+const cmpOn = () => !!cmpCfg().on;
+const cmpRedo = () => { markDirty(); renderTab(); };
+const pick = (options, cur, fn) => h("select", { onchange: (e) => fn(e.target.value) }, options.map(([v, l]) => h("option", { value: v, selected: String(v) === String(cur) }, l)));
+
+// ---------------------------------------------------------------- 組別設定（左欄）
+const usedConds = (g) => g.conds.filter((c) => S.header.includes(c.col) && c.vals.length);
+function autoGroupName(g) {
+  return usedConds(g).map((c) => `${c.col} ${c.vals.slice(0, 4).map((v) => valText(c.col, v)).join("、")}${c.vals.length > 4 ? ` 等 ${c.vals.length} 項` : ""}`).join("；");
+}
+/** 目前勾選顯示、且有設定條件的組別；左側篩選先套用（rows），lost＝符合組別條件但被篩選排除的筆數 */
+function cmpSets() {
+  const seen = new Set(), inView = new Set(S.view);
+  return cmpCfg().groups.filter((g) => !g.off && usedConds(g).length).map((g) => {
+    const cs = usedConds(g).map((c) => [c.col, new Set(c.vals)]);
+    const all = S.rows.filter((r) => cs.every(([col, vs]) => vs.has(r[col] ?? ""))), rows = all.filter((r) => inView.has(r));
+    const base = String(g.name || "").trim() || autoGroupName(g); let name = base;
+    for (let i = 2; seen.has(name); i++) name = `${base} (${i})`;
+    seen.add(name);
+    return { name, g, rows, lost: all.length - rows.length, desc: autoGroupName(g) };
+  });
+}
+const cmpOpenConds = new Set();   // 展開中的條件（不存檔）
+function buildCmpGroups() {
+  const box = $("cmpBox"); if (!box) return;
+  const C = cmpCfg(), skip = new Set(["流水號", "原代號", "備註", "數量", "GL", "WA", "WP", "WM", "1", "2", "3", "4", "5", "6", "7", "8"]);
+  const redo = (rebuild) => { markDirty(); if (rebuild) buildCmpGroups(); if (C.on) renderTab(); };
+  const condBox = (g, gi, c, ci) => {
+    const known = S.header.includes(c.col), key = `${gi}/${c.col}`, n = new Map();
+    if (known) for (const r of S.rows) { const v = r[c.col] ?? ""; n.set(v, (n.get(v) || 0) + 1); }
+    const vals = [...n].sort((a, b) => String(a[0]).localeCompare(String(b[0]), "zh-Hant", { numeric: true }));
+    const title = () => (!known ? `${c.col}：這份清單沒有此欄位，不採用` : `${c.col}：${c.vals.length ? c.vals.slice(0, 5).map((v) => valText(c.col, v)).join("、") + (c.vals.length > 5 ? ` 等 ${c.vals.length} 項` : "") : "尚未勾選（不限）"}`);
+    const sum = h("span", {}, title());
+    const list = h("div", { class: "vals" }, vals.map(([v, k]) => h("label", { "data-t": valText(c.col, v).toLowerCase() },
+      h("input", { type: "checkbox", checked: c.vals.includes(v), onchange: (e) => {
+        c.vals = e.target.checked ? [...c.vals, v] : c.vals.filter((x) => x !== v); sum.textContent = title(); nameIn.placeholder = autoGroupName(g) || "組名"; redo(false); } }),
+      h("span", {}, valText(c.col, v)), h("span", { class: "cnt" }, k))));
+    const nameIn = g._in;
+    return h("details", { open: cmpOpenConds.has(key) ? true : null, ontoggle: (e) => { e.target.open ? cmpOpenConds.add(key) : cmpOpenConds.delete(key); } },
+      h("summary", {}, sum),
+      h("div", { class: "row small" },
+        vals.length > 15 ? h("input", { type: "text", placeholder: "搜尋", style: { width: "90px" }, oninput: (e) => { const q = e.target.value.trim().toLowerCase(); for (const l of list.children) l.style.display = !q || l.dataset.t.includes(q) ? "" : "none"; } }) : null,
+        h("button", { class: "mini", onclick: () => { c.vals = []; redo(true); } }, "全不選"),
+        h("button", { class: "mini", title: "移除此條件", onclick: () => { g.conds.splice(ci, 1); redo(true); } }, "移除")),
+      list);
+  };
+  const grpBox = (g, gi) => {
+    const nameIn = h("input", { type: "text", value: g.name || "", placeholder: autoGroupName(g) || "組名", title: "組名（留空＝依條件自動命名）", onchange: (e) => { g.name = e.target.value.trim(); redo(false); } });
+    Object.defineProperty(g, "_in", { value: nameIn, enumerable: false, configurable: true, writable: true });   // 不存檔
+    const cols = S.header.filter((c) => !g.conds.some((x) => x.col === c) && !skip.has(c) && !/\.\d+$/.test(c));
+    return h("div", { class: "cmpgrp" + (g.off ? " offg" : "") },
+      h("div", { class: "ghead" },
+        h("input", { type: "checkbox", checked: !g.off, title: "列入比較", onchange: (e) => { g.off = !e.target.checked; redo(true); } }), nameIn,
+        h("button", { class: "mini", title: "上移", disabled: !gi, onclick: () => { C.groups.splice(gi - 1, 0, C.groups.splice(gi, 1)[0]); cmpOpenConds.clear(); redo(true); } }, "▲"),
+        h("button", { class: "mini", title: "刪除這一組", onclick: () => { C.groups.splice(gi, 1); cmpOpenConds.clear(); redo(true); } }, "×")),
+      g.conds.map((c, ci) => condBox(g, gi, c, ci)),
+      h("select", { style: { fontSize: "12.5px" }, onchange: (e) => { if (!e.target.value) return; g.conds.push({ col: e.target.value, vals: [] }); cmpOpenConds.add(`${gi}/${e.target.value}`); redo(true); } },
+        h("option", { value: "" }, g.conds.length ? "＋ 再加一個條件…" : "＋ 選擇欄位…"), cols.map((c) => h("option", { value: c }, c))));
+  };
+  box.replaceChildren(
+    h("div", { class: "fhead" }, h("b", {}, "比較組別"), h("button", { class: "mini", onclick: () => {
+      const last = C.groups[C.groups.length - 1];   // 沿用上一組的欄位，值重新勾選
+      C.groups.push({ name: "", conds: last ? last.conds.map((c) => ({ col: c.col, vals: [] })) : [] });
+      cmpOpenConds.clear(); (last ? last.conds : []).forEach((c) => cmpOpenConds.add(`${C.groups.length - 1}/${c.col}`)); redo(true);
+    } }, "＋ 新增一組")),
+    h("div", { class: "muted" }, "同一欄勾選多個值＝任一符合；不同欄＝都要符合。左側篩選先套用，再分組。"),
+    ...C.groups.map(grpBox));
+}
+
+// ---------------------------------------------------------------- 分頁上方
+function modeBar() {
+  const C = cmpCfg();
+  return h("div", { class: "modebar" }, segs([["", "單一資料"], ["1", "組別比較"]], C.on ? "1" : "", (v) => { C.on = !!v; if (v && cmpSets().length < 2) setSide(false); cmpRedo(); }),
+    C.on ? h("span", { class: "muted" }, "組別在左側「比較組別」設定，所有分頁共用。") : null);
+}
+/** 兩組共有的紀錄數 */
+const overlapOf = (a, b) => { const s = new Set(a.rows); return b.rows.reduce((n, r) => n + s.has(r), 0); };
+async function renderCompare(tab, body) {
+  const all = cmpSets(), C = cmpCfg();
+  const nisp = (x) => Core.sum(x.rows, (r) => r._qty);
+  if (all.length) body.append(card(null, makeTable([{ k: "組別" }, { k: "條件" }, { k: "筆數", f: "int" }, { k: "NISP", f: "int" }], all.map((x) => ({ 組別: x.name, 條件: x.desc, 筆數: x.rows.length, NISP: nisp(x) })), { name: `${S.site}_比較組別`, title: "比較的組別" })));
+  const warn = [];
+  for (const x of all) if (x.lost) warn.push(`「${x.name}」有 ${x.lost.toLocaleString()} 筆被左側「資料篩選」排除${x.rows.length ? "，未列入比較" : "，目前沒有任何紀錄。要比較這一組，請先在左側篩選把它勾回來"}。`);
+  const sets = all.filter((x) => x.rows.length); let overlap = false;
+  for (let i = 0; i < sets.length; i++) for (let j = i + 1; j < sets.length; j++) {
+    const n = overlapOf(sets[i], sets[j]); if (n) { overlap = true; warn.push(`「${sets[i].name}」與「${sets[j].name}」有 ${n.toLocaleString()} 筆重疊（同一筆紀錄同時屬於兩組）。數據照常並列，但有重疊的組別不獨立，不做統計檢定。`); }
+  }
+  for (const w of warn) body.append(h("div", { class: "notice" }, w));
+  if (sets.length < 2) {
+    body.append(h("div", { class: "notice" }, `請在左側「比較組別」設定至少兩組有資料的組別（目前 ${sets.length} 組）。例如：第一組選「發掘區」並勾選 A、B、C，第二組勾選 E、H。`,
+      C.groups.length ? null : h("button", { class: "mini", style: { marginLeft: "8px" }, onclick: () => { setSide(false); $("cmpBox").scrollIntoView({ block: "center" }); $("cmpBox").querySelector("button").click(); } }, "新增第一組")));
+    return;
+  }
+  sets.overlap = (a, b) => overlapOf(a, b) > 0; sets.anyOverlap = overlap;
+  await CMP[tab](body, sets);
+}
+
+// ---------------------------------------------------------------- 檢定共用元件
+const fmtP = (p) => (p === null || p === undefined ? "" : p < 0.001 ? "<0.001" : p.toFixed(3));
+const ADJ = [["holm", "Holm（建議）"], ["bonferroni", "Bonferroni"], ["none", "不校正"]];
+/** 檢定選項列：methods＝[[值, 名稱]…]，第一個是建議方法；u.test 空白＝不採用 */
+function testBar(u, methods, opts = {}) {
+  const C = cmpCfg();
+  if (u.test && !methods.some(([v]) => v === u.test)) u.test = methods[0][0];
+  return h("div", { class: "row small" }, h("b", {}, "統計檢定 "), pick([["", "不採用"], ...methods], u.test || "", (v) => { u.test = v; cmpRedo(); }),
+    u.test ? [
+      h("span", {}, "　顯著水準 α ", h("input", { type: "number", min: 0.0001, max: 0.5, step: 0.01, value: C.alpha, style: { width: "72px" }, title: "所有分頁共用", onchange: (e) => { const v = Number(e.target.value); if (v > 0 && v <= 0.5) C.alpha = v; else toast("α 請填 0 到 0.5 之間的數字"); cmpRedo(); } })),
+      h("span", {}, "　多重比較校正 ", pick(ADJ, C.adj, (v) => { C.adj = v; cmpRedo(); })),
+      opts.unit ? h("span", {}, "　檢定的計數 ", pick([["qty", "NISP（數量加總）"], ["rows", "紀錄筆數"]], u.unit || "qty", (v) => { u.unit = v; cmpRedo(); })) : null,
+      opts.extra || null] : null);
+}
+/** 檢定用的紀錄：以筆數計時每筆算 1 */
+const unitSets = (sets, u) => (u.unit === "rows" ? sets.map((x) => ({ ...x, rows: x.rows.map((r) => Object.assign(Object.create(r), { _qty: 1 })) })) : sets);
+const pairsOf = (sets) => sets.flatMap((a, i) => sets.slice(i + 1).map((b, k) => [i, i + 1 + k]));
+/** 整體檢定＋（三組以上）兩兩比較。omni(): 結果或 null；pair(i, j): 結果。有重疊的組別不檢定 */
+function runTests(sets, omni, pair) {
+  const out = [], none = { skip: "組別有重疊，不檢定" }, C = cmpCfg();
+  const add = (what, r, kind) => out.push({ 比較: what, r, kind });
+  if (sets.length === 2) add(`${sets[0].name} — ${sets[1].name}`, sets.anyOverlap ? none : pair(0, 1), "one");
+  else {
+    if (omni) add("整體（全部組別）", sets.anyOverlap ? none : omni(), "one");
+    for (const [i, j] of pairsOf(sets)) add(`${sets[i].name} — ${sets[j].name}`, sets.overlap(sets[i], sets[j]) ? none : pair(i, j), "pair");
+  }
+  const ps = out.filter((x) => x.kind === "pair"), adj = Stats.adjust(ps.map((x) => x.r.p ?? null), C.adj);
+  out.forEach((x) => (x.padj = x.r.p ?? null)); ps.forEach((x, i) => (x.padj = adj[i]));
+  return out;
+}
+const dfText = (d) => (d === null || d === undefined ? "" : [].concat(d).map((x) => fmtNum(x, 1)).join(", "));
+const verdict = (p) => (p === null || p === undefined ? "" : p < cmpCfg().alpha ? "有顯著差異" : "未達顯著");
+const TEST_COLS = (adj) => [{ k: "比較" }, { k: "方法", f: (v, r) => (r.r.skip ? `未檢定：${r.r.skip}` : r.r.method) },
+  { k: "統計量", f: (v, r) => (r.r.skip || r.r.stat === null ? "" : `${r.r.statName} = ${fmtNum(r.r.stat, 3)}`) }, { k: "自由度", f: (v, r) => dfText(r.r.df) }, { k: "n", num: true, f: (v, r) => r.r.n ?? "" },
+  { k: "p", num: true, f: (v, r) => fmtP(r.r.p) }, ...(adj ? [{ k: "padj", label: "校正後 p", num: true, f: (v) => fmtP(v) }] : []),
+  { k: "效果量", f: (v, r) => (r.r.skip ? "" : `${r.r.effectName} = ${fmtNum(r.r.effect, 3)}${r.r.size ? `（${r.r.size}）` : ""}`) },
+  { k: "結果", f: (v, r) => verdict(r.padj), cls: (r) => (r.padj !== null && r.padj < cmpCfg().alpha ? "sig" : "") }];
+function testCard(tests, name, what, notes) {
+  const C = cmpCfg(), adj = tests.some((x) => x.kind === "pair");
+  return card(null, makeTable(TEST_COLS(adj), tests, { name: `${S.site}_組別檢定_${name}`, title: `統計檢定：${what}（α＝${C.alpha}${adj ? `；兩兩比較以${C.adj === "none" ? "未校正" : ` ${C.adj === "holm" ? "Holm" : "Bonferroni"} 法校正`}的 p 判定` : ""}）` }),
+    h("div", { class: "muted", style: { marginTop: "6px" } }, notes.map((x) => h("div", {}, x))));
+}
+const NOTE_BASE = "「未達顯著」只表示沒有足夠證據說有差異，不代表各組相同。模擬與隨機排列使用固定種子，同樣的資料每次結果相同。";
+const NOTE_R = "Mann–Whitney 的效果量 r（等級二系列相關）介於 −1 與 1：0＝兩組完全重疊，正值＝前一組的數值較大（較老）。";
+const NOTE_NISP = "碎片可能來自同一隻動物，NISP 之間不完全獨立；件數很多時，很小的差別也會顯著，請和效果量一起判讀，也可改用「紀錄筆數」檢定作為對照。";
+const NOTE_CHI = "2×2 用 Fisher 精確檢定；超過 20% 的期望值小於 5（或有小於 1 的）時，卡方檢定改用模擬 p 值；其餘用一般卡方檢定。效果量是偏差校正的 Cramér’s V：0＝組成相同，1＝完全不同。";
+/** 圖下說明用的一句話 */
+const testLine = (x) => (x.r.skip ? "" : `${x.r.method}：${x.r.stat === null ? "" : `${x.r.statName}=${fmtNum(x.r.stat, 2)}，`}${x.r.p < 0.001 ? "p<0.001" : `p=${fmtP(x.r.p)}`}，${x.r.effectName}=${fmtNum(x.r.effect, 2)}。`);
+/** 件數表的檢定。rows＝[{name, vals:[各組件數]}]：整體、兩兩，以及逐列（該列對其餘合計） */
+function countTests(rows, sets) {
+  const m = rows.map((x) => x.vals), tests = runTests(sets, () => Stats.table(m), (i, j) => Stats.table(m.map((v) => [v[i], v[j]])));
+  const by = new Map();
+  if (rows.length > 2 && !sets.anyOverlap) {
+    const tot = sets.map((_, j) => Core.sum(m, (v) => v[j])), mats = m.map((v) => [v, v.map((x, j) => tot[j] - x)]);
+    const rs = mats.map((x) => Stats.table(x)), adj = Stats.adjust(rs.map((r) => r.p ?? null), cmpCfg().adj);
+    rows.forEach((x, i) => by.set(x.name, { p: adj[i], dir: adj[i] !== null && adj[i] < cmpCfg().alpha ? dirText(mats[i], sets) : "" }));
+  }
+  return { tests, by };
+}
+function dirText(mat, sets) {
+  const z = Stats.residuals(mat)[0], c = Stats.zCrit(cmpCfg().alpha);
+  return [["偏高", (x) => x > c], ["偏低", (x) => x < -c]].map(([t, f]) => { const g = sets.filter((_, j) => f(z[j])).map((x) => x.name); return g.length ? `${g.join("、")} ${t}` : ""; }).filter(Boolean).join("；");
+}
+const rowTestCols = (by, key) => (by && by.size ? [{ k: "_p", label: "p（校正後）", num: true, f: (v, r) => fmtP(by.get(key(r))?.p), cls: (r) => ((by.get(key(r))?.p ?? 1) < cmpCfg().alpha ? "sig" : "") }, { k: "_d", label: "差異", f: (v, r) => by.get(key(r))?.dir || "" }] : []);
+const NOTE_ROW = "表格中的「p（校正後）」逐列比較：這一列與其餘合計相比，各組的比例是否不同；「差異」依調整後標準化殘差列出偏高或偏低的組。";
+/** 各組件數與百分比的欄位 */
+const grpCols = (sets, nLabel, pLabel = "%") => sets.flatMap((x, i) => [{ k: "n" + i, label: `${x.name} ${nLabel}`, f: "int" }, { k: "p" + i, label: `${x.name} ${pLabel}`, f: "pct" }]);
+const nNote = (sets, ns, unit) => `各組${/^[A-Za-z]/.test(unit) ? " " : ""}${unit}：${sets.map((x, i) => `${x.name} ${Number(ns[i]).toLocaleString()}`).join("、")}。`;
+/** 圖中只畫合計最多的前 N 個 */
+function topRows(rows, val, n) { const keep = new Set([...rows].sort((a, b) => val(b) - val(a)).slice(0, n)); return rows.filter((x) => keep.has(x)); }
+const topCtl = (u) => h("span", {}, "　圖中只畫件數最多的 ", h("input", { type: "number", min: 1, value: u.top || 15, style: { width: "56px" }, onchange: (e) => { u.top = Math.max(1, Number(e.target.value) || 15); cmpRedo(); } }), " 個");
+const CHI = [["chi", "卡方／Fisher 精確檢定（建議）"]];
+const CMP = {};
+
+// ===== 物種相 =====
+CMP.fauna = (body, sets) => {
+  const u = ui("fauna"), c = ui("cmp_fauna"); u.level ||= "物種"; c.value ||= "可鑑定百分比"; c.ident ??= true;
+  const levels = Core.TAXON_LEVELS.filter((x) => x === "物種" || S.rows.some((r) => r[x])); if (!levels.includes(u.level)) u.level = "物種";
+  const lvl = u.level, scopeCols = levels.filter((x) => x !== lvl), scoped = scopeCols.includes(u.scopeCol) && u.scopeVal;
+  const cut = (rows) => (scoped ? rows.filter((r) => (r[u.scopeCol] ?? "") === u.scopeVal) : rows), G = levelGroups(lvl);
+  const per = sets.map((x) => Core.fauna(cut(x.rows), G, lvl)), order = new Map(G.map((g) => [g.name, g.order]));
+  const names = Core.uniq(per.flatMap((p) => p.table.map((x) => x.物種))).sort((a, b) => (order.get(a) ?? 9999) - (order.get(b) ?? 9999));
+  const get = per.map((p) => new Map(p.table.map((x) => [x.物種, x]))), isId = (n) => !Core.NON_TAXON.test(n);
+  const rows = names.map((n) => { const o = { 名稱: n, 合計: 0 }; per.forEach((p, i) => { const x = get[i].get(n); o["n" + i] = x ? x.NISP : 0; o["p" + i] = x ? x.百分比 : p.total ? 0 : null; o["i" + i] = isId(n) ? (x ? x.可鑑定百分比 : p.idTotal ? 0 : null) : null; o.合計 += o["n" + i]; }); return o; });
+  // 檢定
+  let T = null;
+  if (c.test) {
+    const pu = c.unit === "rows" ? get.map((m) => (n) => m.get(n)?.筆數 || 0) : get.map((m) => (n) => m.get(n)?.NISP || 0);
+    T = countTests(names.filter((n) => !c.ident || isId(n)).map((n) => ({ name: n, vals: pu.map((f) => f(n)) })), sets);
+  }
+  const scopeTxt = scoped ? `（${u.scopeCol}＝${u.scopeVal}）` : "";
+  const scopeVals = scopeCols.includes(u.scopeCol) ? [...Core.groupBy(sets.flatMap((x) => x.rows), (r) => r[u.scopeCol] ?? "")].map(([v, rs]) => [v, rs.length]).sort((a, b) => b[1] - a[1]) : [];
+  body.append(card(null, h("div", { class: "row" },
+    h("span", { class: "ctl" }, "計算欄位 ", pick(levels.map((x) => [x, x]), lvl, (v) => { u.level = v; cmpRedo(); })),
+    h("span", { class: "ctl" }, "範圍 ", pick([["", "（全部）"], ...scopeCols.map((x) => [x, x])], u.scopeCol || "", (v) => { u.scopeCol = v; u.scopeVal = ""; cmpRedo(); })),
+    scopeVals.length ? pick([["", "（請選擇）"], ...scopeVals.map(([v, n]) => [v, `${v || "（空白）"}（${n}）`])], u.scopeVal || "", (v) => { u.scopeVal = v; cmpRedo(); }) : null,
+    h("label", {}, h("input", { type: "checkbox", checked: c.ident, onchange: (e) => { c.ident = e.target.checked; cmpRedo(); } }), " 圖與檢定只看可鑑定者（不含 UN／不明與體型分級）")), testBar(c, CHI, { unit: true })));
+  const total = { 名稱: "合計" }; per.forEach((p, i) => { total["n" + i] = p.total; total["p" + i] = p.total ? 1 : null; total["i" + i] = p.idTotal ? 1 : null; });
+  body.append(card(null, makeTable([{ k: "名稱", label: lvl }, ...sets.flatMap((x, i) => [{ k: "n" + i, label: `${x.name} NISP`, f: "int" }, { k: "p" + i, label: `${x.name} %`, f: "pct" }, { k: "i" + i, label: `${x.name} %（僅可鑑定）`, f: "pct" }]), ...rowTestCols(T && T.by, (r) => r.名稱)],
+    rows, { total, name: `${S.site}_組別比較_${lvl}`, title: `${lvl}相：組別比較${scopeTxt}（NISP＝數量加總）`, maxHeight: "520px" })));
+  if (T) body.append(testCard(T.tests, "物種相", `各組的${lvl}組成是否相同`, [`檢定對象：${c.ident ? "可鑑定者" : "全部名稱"}，以${c.unit === "rows" ? "紀錄筆數" : " NISP "}計。`, NOTE_CHI, NOTE_ROW, NOTE_NISP, NOTE_BASE]));
+  const opts = h("div", { class: "row small" }, "數值 ", pick([["可鑑定百分比", "百分比（僅可鑑定）"], ["百分比", "百分比"], ["NISP", "NISP"]], c.value, (v) => { c.value = v; cmpRedo(); }), topCtl(c));
+  const k = { NISP: "n", 百分比: "p", 可鑑定百分比: "i" }[c.value], shown = topRows(rows.filter((r) => (c.ident || c.value === "可鑑定百分比" ? isId(r.名稱) : true)), (r) => r.合計, c.top || 15);
+  body.append(card("圖表", opts, chartCard("cmp_fauna", (type) => ({ type, categories: shown.map((r) => r.名稱), series: sets.map((x, i) => ({ name: x.name, values: shown.map((r) => r[k + i]) })), valueFormat: c.value === "NISP" ? "int" : "pct", pctMax1: true, defaultColorBy: "series",
+    title: `${lvl}相：組別比較${scopeTxt}`, yLabel: c.value === "可鑑定百分比" ? "百分比（僅可鑑定）" : c.value, notes: [nNote(sets, per.map((p) => (c.value === "可鑑定百分比" ? p.idTotal : p.total)), c.value === "可鑑定百分比" ? "可鑑定 NISP" : "NISP"), T ? testLine(T.tests[0]) : ""].filter(Boolean) }), { types: ["bar", "hbar"] })));
+};
+
+// ===== MNI =====
+CMP.mni = (body, sets) => {
+  const c = ui("cmp_mni"); c.kind ||= "側別MNI"; c.value ||= "pct";
+  const per = sets.map((x) => Core.mni(x.rows, S.cfg, S.groups, S.settings.mniOverride)), order = new Map(S.groups.map((g) => [g.name, g.order]));
+  const names = Core.uniq(per.flatMap((p) => p.species.map((x) => x.物種))).sort((a, b) => (order.get(a) ?? 9999) - (order.get(b) ?? 9999));
+  const get = per.map((p) => new Map(p.species.map((x) => [x.物種, x]))), side = c.kind === "側別MNI", tot = per.map((p) => (side ? p.totalSide : p.totalZone));
+  const rows = names.map((n) => { const o = { 物種: n, 合計: 0 }; get.forEach((m, i) => { const x = m.get(n); o["n" + i] = x ? x[c.kind] : 0; o["p" + i] = tot[i] ? o["n" + i] / tot[i] : null; o["b" + i] = x ? x[side ? "側別依據" : "區位依據"] : ""; o.合計 += o["n" + i]; }); return o; });
+  const T = c.test ? countTests(rows.map((r) => ({ name: r.物種, vals: sets.map((_, i) => r["n" + i]) })), sets) : null;
+  body.append(card(null, h("div", { class: "row" }, segs([["側別MNI", "側別 MNI"], ["區位MNI", "區位 MNI"]], c.kind, (v) => { c.kind = v; cmpRedo(); }), h("label", {}, h("input", { type: "checkbox", checked: !!c.basis, onchange: (e) => { c.basis = e.target.checked; cmpRedo(); } }), " 顯示依據")),
+    testBar(c, CHI), h("div", { class: "muted" }, "每一組各自重新計算 MNI，採計部位沿用「單一資料」的設定。合併組的 MNI 不等於各區 MNI 相加，也不能用百分比換算。")));
+  const total = { 物種: "合計" }; tot.forEach((t, i) => { total["n" + i] = t; total["p" + i] = t ? 1 : null; });
+  body.append(card(null, makeTable([{ k: "物種" }, ...sets.flatMap((x, i) => [{ k: "n" + i, label: `${x.name} MNI`, f: "int" }, { k: "p" + i, label: `${x.name} %`, f: "pct" }, ...(c.basis ? [{ k: "b" + i, label: `${x.name} 依據` }] : [])]), ...rowTestCols(T && T.by, (r) => r.物種)], rows,
+    { total, name: `${S.site}_組別比較_${c.kind}`, title: `${c.kind}：組別比較`, maxHeight: "520px" })));
+  if (T) body.append(testCard(T.tests, c.kind, "各組的物種組成（以 MNI 計）是否相同", ["MNI 是由骨骼件數推算出的最少個體數，不是直接觀察值，而且受分組大小影響（分得越細，合計越大）；檢定結果只適合作為參考。", NOTE_CHI, NOTE_ROW, NOTE_BASE]));
+  const shown = topRows(rows, (r) => r.合計, c.top || 15), pct = c.value === "pct";
+  body.append(card("圖表", h("div", { class: "row small" }, "數值 ", pick([["pct", "百分比"], ["n", "MNI"]], c.value, (v) => { c.value = v; cmpRedo(); }), topCtl(c)),
+    chartCard("cmp_mni", (type) => ({ type, categories: shown.map((r) => r.物種), series: sets.map((x, i) => ({ name: x.name, values: shown.map((r) => r[(pct ? "p" : "n") + i]) })), valueFormat: pct ? "pct" : "int", pctMax1: true, defaultColorBy: "series",
+      title: `${side ? "側別" : "區位"} MNI：組別比較`, yLabel: pct ? "MNI 百分比" : "MNI", notes: [nNote(sets, tot, "MNI 合計"), T ? testLine(T.tests[0]) : ""].filter(Boolean) }), { types: ["bar", "hbar"] })));
+};
+
+// ===== 骨骼部位 =====
+CMP.elements = (body, sets) => {
+  const sel = speciesSelect("elements", "Sus"), u = ui("elements"), c = ui("cmp_elements"), sp = u.sp; c.by ||= "el"; c.value ||= "pct";
+  const hidden = new Set((u.hidden || {})[sp] || []), el = c.by === "el", calc = (ss) => ss.map((x) => Core.elements(x.rows.filter((r) => r._sp === sp && !hidden.has(r._el)), sp));
+  const per = calc(sets), key = el ? "骨骼部位" : "骨骼區域", listOf = (p) => (el ? p.noSide : p.regions), info = new Map();
+  for (const x of sets) for (const r of x.rows) if (r._sp === sp && !hidden.has(r._el)) { const k = el ? r._el : r._region; if (!info.has(k)) info.set(k, [r._regionIdx, el ? r._elIdx : 0, r._region]); }
+  const names = [...info.keys()].sort((a, b) => info.get(a)[0] - info.get(b)[0] || info.get(a)[1] - info.get(b)[1] || a.localeCompare(b)), nameOf = (n) => (el ? zhEl(n) : n);
+  const count = (ps) => names.map((n) => ps.map((p) => listOf(p).find((x) => x[key] === n)?.加總 || 0)), m = count(per);
+  const rows = names.map((n, i) => { const o = { 名稱: n, 骨骼區域: info.get(n)[2] }; m[i].forEach((v, j) => { o["n" + j] = v; o["p" + j] = per[j].total ? v / per[j].total : null; }); return o; });
+  const T = c.test ? countTests((c.unit === "rows" ? count(calc(unitSets(sets, c))) : m).map((vals, i) => ({ name: names[i], vals })), sets) : null;
+  body.append(card(null, h("div", { class: "row" }, sel, segs([["el", "骨骼部位"], ["region", "骨骼區域"]], c.by, (v) => { c.by = v; cmpRedo(); })), testBar(c, CHI, { unit: true }),
+    hidden.size ? h("div", { class: "notice" }, `已排除：${[...hidden].map(zhEl).join("、")}（在「單一資料」的骨骼部位頁設定；不列入合計、百分比與檢定）`) : null));
+  const total = { 名稱: "合計", _t: true }; per.forEach((p, i) => { total["n" + i] = p.total; total["p" + i] = p.total ? 1 : null; });
+  body.append(card(null, makeTable([...(el ? [{ k: "骨骼區域" }] : []), { k: "名稱", label: key, f: (v, r) => (r._t ? v : nameOf(v)) }, ...grpCols(sets, "NISP"), ...rowTestCols(T && T.by, (r) => r.名稱)], rows,
+    { total, name: `${S.site}_組別比較_${key}_${sp}`, title: `${sp} ${key}：組別比較` })));
+  if (T) body.append(testCard(T.tests, `${key}_${sp}`, `${sp} 的${key}組成在各組是否相同`, [NOTE_CHI, NOTE_ROW, NOTE_NISP, NOTE_BASE]));
+  const pct = c.value === "pct";
+  body.append(card("圖表", h("div", { class: "row small" }, "數值 ", pick([["pct", "百分比"], ["n", "NISP"]], c.value, (v) => { c.value = v; cmpRedo(); })),
+    chartCard("cmp_elements_" + c.by, (type) => ({ type, sp, categories: names.map(nameOf), ...(el ? { catGroups: rows.map((r) => r.骨骼區域) } : {}), defaultColorBy: "series", series: sets.map((x, i) => ({ name: x.name, values: rows.map((r) => r[(pct ? "p" : "n") + i]) })), valueFormat: pct ? "pct" : "int", pctMax1: true,
+      title: `${sp} ${key}：組別比較`, yLabel: pct ? "佔該組百分比" : "NISP", notes: [nNote(sets, per.map((p) => p.total), "NISP"), T ? testLine(T.tests[0]) : ""].filter(Boolean) }), { types: ["bar", "hbar"] })));
+};
+
+// ===== 性別 =====
+CMP.sex = (body, sets) => {
+  const sel = speciesSelect("sex", "Sus"), sp = ui("sex").sp, c = ui("cmp_sex"); c.value ||= "pct"; c.pool ||= "all";
+  const per = sets.map((x) => Core.sex(x.rows, S.cfg, sp, S.settings.sexOverride).table), names = Core.uniq([...Core.SEX_ROWS, ...per.flatMap((t) => t.map((x) => x.性別))]);
+  const n = (i, s) => per[i].find((x) => x.性別 === s)?.合計 || 0, tot = sets.map((_, i) => Core.sum(names, (s) => n(i, s)));
+  const rows = names.map((s) => { const o = { 性別: s }; sets.forEach((_, i) => { o["n" + i] = n(i, s); o["p" + i] = tot[i] ? n(i, s) / tot[i] : null; }); return o; });
+  const side = (i, s) => n(i, s) + (c.pool === "all" ? n(i, s + "?") : 0);
+  const T = c.test ? countTests(["male", "female"].map((s) => ({ name: s, vals: sets.map((_, i) => side(i, s)) })), sets) : null;
+  body.append(card(null, h("div", { class: "row" }, sel), testBar(c, CHI, { extra: h("span", {}, "　雌雄件數 ", pick([["all", "含疑似者"], ["sure", "只用確定者"]], c.pool, (v) => { c.pool = v; cmpRedo(); })) }), h("div", { class: "muted" }, "判定與修改沿用「單一資料」的性別頁。")));
+  const total = { 性別: "合計" }; tot.forEach((t, i) => { total["n" + i] = t; total["p" + i] = t ? 1 : null; });
+  body.append(card(null, makeTable([{ k: "性別", f: (v) => zhSex(v) }, ...grpCols(sets, "件數")], rows, { total, name: `${S.site}_組別比較_性別_${sp}`, title: `${sp} 性別結構：組別比較（每筆紀錄算 1）` })));
+  if (T) body.append(testCard(T.tests, `性別_${sp}`, `${sp} 的雌雄比例在各組是否相同`, [`檢定的件數（雄性：雌性）：${sets.map((x, i) => `${x.name} ${side(i, "male")}：${side(i, "female")}`).join("、")}${c.pool === "all" ? "，疑似者併入該性別" : ""}。`, NOTE_CHI, "左右犬齒可能屬於同一個體，件數之間不完全獨立。", NOTE_BASE]));
+  const pct = c.value === "pct";
+  body.append(card("圖表", h("div", { class: "row small" }, "數值 ", pick([["pct", "百分比"], ["n", "件數"]], c.value, (v) => { c.value = v; cmpRedo(); })),
+    chartCard("cmp_sex", (type) => ({ type, sp, categories: names.map(zhSex), defaultColorBy: "series", series: sets.map((x, i) => ({ name: x.name, values: rows.map((r) => r[(pct ? "p" : "n") + i]) })), valueFormat: pct ? "pct" : "int", pctMax1: true,
+      title: `${sp} 性別結構：組別比較`, yLabel: pct ? "佔該組百分比" : "件數", notes: [nNote(sets, tot, "件數"), T ? testLine(T.tests[0]) : ""].filter(Boolean) }), { types: ["bar", "hbar"] })));
+};
+
+// ===== 年齡 =====
+CMP.age = async (body, sets) => {
+  const sel = speciesSelect("age", "Sus"), u = ui("age"), sp = u.sp, c = ui("cmp_age"); u.jaw ||= "全部"; u.sys ||= "Simplified-B"; u.axis ||= "age";
+  const wait = h("div", { class: "muted" }, "讀取長表…"); body.append(wait);
+  const longs = await longsFor(sp); wait.remove();
+  const per = sets.map((x) => ageAssign(Core.age(x.rows, S.cfg, sp, Core.filterLongs(longs, x.rows, S.rows).longs).table.filter((r) => u.jaw === "全部" || (r.上下顎 || "不明") === u.jaw)));
+  const hasOwn = S.rows.some((r) => r._sp === sp && r.年齡分級), sys = u.sys === "自訂" && !hasOwn ? "Simplified-B" : u.sys, own = sys === "自訂";
+  const L = own ? Core.ownSystem(per.flat().map((r) => r.自訂), u.ownOrder || "") : Core.LEMOINE[sys], lab = (x) => ageLab(u, sys, L, x), sysName = own ? "自訂年齡分級" : sys;
+  const summ = per.map((rs) => Core.lemoineSummary(rs.map((r) => r[sys]).filter(Boolean), own ? L : sys)), cnt = summ.map((s) => s.rows.map((r) => r.件數));
+  const rows = L.order.map((k, i) => { const o = { 年齡組: k }; summ.forEach((s, j) => { o["n" + j] = s.rows[i].件數; o["p" + j] = s.n ? s.rows[i].死亡率 : null; o["s" + j] = s.n ? s.rows[i].存活率 : null; }); return o; });
+  body.append(card(null, h("div", { class: "row" }, sel, h("span", { class: "ctl" }, "上下顎 ", pick(["全部", "下顎", "上顎", "不明"].map((v) => [v, v]), u.jaw, (v) => { u.jaw = v; cmpRedo(); })),
+    h("span", { class: "ctl" }, "年齡組系統 "), segs([...Core.SYSTEMS.map((x) => [x, x]), ...(hasOwn ? [["自訂", "自訂（年齡分級欄）"]] : [])], sys, (v) => { u.sys = v; cmpRedo(); })),
+  testBar(c, [["ks", "Kolmogorov–Smirnov：死亡年齡分布（建議）"], ["rank", "Mann–Whitney／Kruskal–Wallis：整體偏老或偏年輕"]]),
+  h("div", { class: "muted" }, "磨耗對照、年齡組名稱與分級順序沿用「單一資料」的年齡頁。")));
+  body.append(card(null, makeTable([{ k: "年齡組" }, ...(own ? [] : [{ k: "_e", label: "年齡估計", f: (v, r) => (r._t ? "" : lab(r.年齡組)) }]), ...sets.flatMap((x, i) => [{ k: "n" + i, label: `${x.name} 件數`, f: "int" }, { k: "p" + i, label: `${x.name} 死亡率`, f: "pct" }, { k: "s" + i, label: `${x.name} 存活率`, f: "pct" }])], rows,
+    { total: Object.assign({ 年齡組: "合計", _t: true }, ...summ.map((s, i) => ({ ["n" + i]: s.n, ["p" + i]: s.n ? 1 : null }))), name: `${S.site}_組別比較_年齡_${sysName}_${sp}`, title: `${sp} 年齡結構：組別比較（${sysName}）` }),
+  h("div", { class: "muted", style: { marginTop: "6px" } }, `${own ? "沒有年齡分級" : "無法判定年齡組"}而未列入：${sets.map((x, i) => `${x.name} ${per[i].length - summ[i].n} 件`).join("、")}。`)));
+  let tests = null;
+  if (c.test) {
+    const exp = cnt.map((v) => v.flatMap((n, i) => new Array(n).fill(i))), surv = (i, at) => fmtPct(summ[i].rows[at].存活率);
+    if (c.test === "ks") tests = runTests(sets, null, (i, j) => { const r = Stats.ksOrdered(cnt[i], cnt[j]); return r.skip ? r : { ...r, effectName: "最大差距", effect: r.stat, size: `在 ${lab(L.order[r.at])} 之後，存活率 ${surv(i, r.at)} 對 ${surv(j, r.at)}` }; });
+    else tests = runTests(sets, () => Stats.kruskal(exp), (i, j) => Stats.mannWhitney(exp[i], exp[j]));
+    body.append(testCard(tests, `年齡_${sysName}_${sp}`, `${sp} 的死亡年齡分布在各組是否相同`, [
+      c.test === "ks" ? "Kolmogorov–Smirnov 比較兩條存活曲線的最大差距 D，年齡結構的任何不同（例如一組集中在青年、一組老幼都多）都可能測出；年齡組少、同分多，所以 p 值用隨機排列求。這個方法一次比兩組，三組以上時逐對比較並校正。"
+        : "把年齡組當作由年輕到年老的次序。Mann–Whitney（兩組）與 Kruskal–Wallis（三組以上）比較整體是否偏老或偏年輕；兩組平均年齡相近、但分布形狀不同時測不出來。" + NOTE_R,
+      "只用能判定年齡組的標本；同一隻動物的左右或上下顎可能重複計入，選「下顎」可減少重複。", NOTE_BASE]));
+  }
+  body.append(card("存活曲線／死亡率", h("div", { class: "row small" }, own ? null : ["X 軸類別 ", pick([["age", "年齡估計"], ["group", "年齡組"], ["both", "年齡組＋年齡估計"]], u.axis, (v) => { u.axis = v; cmpRedo(); })], h("span", { class: "muted" }, "折線圖＝存活曲線；長條圖＝各年齡組死亡率。")),
+    chartCard("cmp_age", (type) => {
+      const line = type === "line", ok = sets.map((x, i) => i).filter((i) => summ[i].n);
+      return { type, sp, title: `${sp} ${line ? "存活曲線" : "死亡率"}（${sysName}）：組別比較`, xLabel: own || u.axis === "group" || (u.names || {})[sys] ? "年齡組" : "年齡估計", yLabel: line ? "存活率" : "死亡率", valueFormat: "pct", ...(line ? { yFixed: [0, 1] } : { defaultColorBy: "series" }),
+        categories: [...(line ? ["出生"] : []), ...L.order.map(lab)], series: ok.map((i) => ({ name: sets[i].name, values: line ? [1, ...rows.map((r) => r["s" + i])] : rows.map((r) => r["p" + i]) })),
+        notes: [nNote(sets, summ.map((s) => s.n), "件數"), tests && sets.length === 2 ? testLine({ r: { ...tests[0].r, size: "" } }) : ""].filter(Boolean) };
+    }, { types: ["line", "bar"], defaults: { pointSize: 4, lineWidth: 2, fill: false, legend: "right" } })));
+};
+
+// ===== 表面痕 =====
+CMP.marks = (body, sets) => {
+  const sel = speciesSelect("marks", "Sus"), u = ui("marks"), sp = u.sp, c = ui("cmp_marks"); u.item ||= "切割"; c.by ||= "overall"; c.value ||= "pct"; c.cat ||= ""; c.hideZero ??= true;
+  const map = (S.settings.markMap[u.item] ||= {}), cs = (ss) => ss.map((x) => ({ name: x.name, rows: x.rows, sp }));
+  let R = Core.marksCompareSets(cs(sets), u.item, map, c.by === "overall" ? "el" : c.by, c.cat);
+  if (c.cat && !R.cols.includes(c.cat)) { c.cat = ""; R = Core.marksCompareSets(cs(sets), u.item, map, c.by === "overall" ? "el" : c.by, ""); }
+  const overall = c.by === "overall", catName = c.cat || "有紀錄", pct = c.value === "pct", nameOf = (x) => (c.by === "el" ? zhEl(x.名稱) : x.名稱), what = c.by === "region" ? "骨骼區域" : "骨骼部位", nOf = (x) => (c.cat ? x[c.cat] : x.有紀錄合計);
+  // 檢定：有紀錄 vs 無紀錄；依部位時逐部位檢定
+  let tests = null, by = null;
+  if (c.test) {
+    const Q = c.unit === "rows" ? Core.marksCompareSets(cs(unitSets(sets, c)), u.item, map, overall ? "el" : c.by, c.cat) : R, o = Q.overall, cell = (i) => [nOf(o[i]) || 0, o[i].總數 - (nOf(o[i]) || 0)], tb = (is) => Stats.table([0, 1].map((k) => is.map((i) => cell(i)[k])));
+    tests = runTests(sets, () => tb(sets.map((_, i) => i)), (i, j) => tb([i, j]));
+    if (!overall && !sets.anyOverlap) {
+      // 沒有這個部位的組不列入該部位的檢定
+      const mats = Q.parts.map((p) => { const ok = sets.filter((x) => p.v[x.name].tot > 0); return [ok, [ok.map((x) => p.v[x.name].n), ok.map((x) => p.v[x.name].tot - p.v[x.name].n)]]; });
+      const rs = mats.map(([ok, m]) => (ok.length < 2 ? {} : Stats.table(m))), adj = Stats.adjust(rs.map((r) => r.p ?? null), cmpCfg().adj);
+      by = new Map(Q.parts.map((p, i) => [p.名稱, { p: adj[i], dir: adj[i] !== null && adj[i] < cmpCfg().alpha ? dirText(mats[i][1], mats[i][0]) : "" }]));
+    }
+  }
+  body.append(card(null, h("div", { class: "row" }, sel, segs(Core.MARK_ITEMS.map((x) => [x, x]), u.item, (v) => { u.item = v; cmpRedo(); })), testBar(c, CHI, { unit: true }), h("div", { class: "muted" }, "寫法歸類沿用「單一資料」的表面痕頁。")));
+  body.append(card(null, makeTable([{ k: "物種", label: "組別" }, ...R.cols.flatMap((x) => [{ k: x, f: "int" }, { k: "p_" + x, label: `${x} %`, num: true, f: (v, r) => fmtPct(r.總數 ? r[x] / r.總數 : null) }]), { k: "有紀錄合計", f: "int" }, { k: "無紀錄", f: "int" }, { k: "總數", label: "總數(NISP)", f: "int" }, { k: "有紀錄百分比", f: "pct" }],
+    R.overall, { name: `${S.site}_組別比較_${u.item}_${sp}`, title: `${sp} ${u.item}：組別比較（數量加總）` })));
+  if (tests) body.append(testCard(tests, `${u.item}_${sp}`, `${sp} 有${u.item}（${catName}）的比例在各組是否相同`, [`比較「${catName}」與其餘件數，以${c.unit === "rows" ? "紀錄筆數" : " NISP "}計。`, NOTE_CHI, ...(by ? [`下方表格的「p（校正後）」是逐${what}比較各組的比例。`] : []), "各組的部位組成不同時，整體比例也會跟著不同；可改看「依骨骼部位」確認。", NOTE_NISP, NOTE_BASE]));
+  const minN = Math.max(1, Number(c.min) || 1), okN = (x) => !pct || x.tot >= minN, set = (k) => (v) => { c[k] = v; cmpRedo(); };
+  const opts = h("div", { class: "row small" }, "比較方式 ", pick([["overall", "整體"], ["region", "依骨骼區域"], ["el", "依骨骼部位"]], c.by, set("by")), "　數值 ", pick([["pct", "佔 NISP 百分比"], ["n", "件數"]], c.value, set("value")), "　檢定與部位比較的類別 ", pick([["", "全部有紀錄者"], ...R.cols.map((x) => [x, x])], c.cat, set("cat")),
+    overall ? null : h("label", {}, h("input", { type: "checkbox", checked: c.hideZero, onchange: (e) => set("hideZero")(e.target.checked) }), ` 不顯示沒有紀錄的${what}`),
+    overall || !pct ? null : h("span", {}, "　至少 ", h("input", { type: "number", min: 1, value: minN, style: { width: "56px" }, onchange: (e) => set("min")(e.target.value) }), " 件才畫"));
+  const notes = [nNote(sets, R.overall.map((x) => x.總數), "NISP"), tests ? testLine(tests[0]) : ""].filter(Boolean), base = { sp, valueFormat: pct ? "pct" : "int", pctMax1: pct };
+  if (overall) body.append(card("圖表", opts, chartCard("cmp_marks_" + u.item, (type) => ({ ...base, type, title: `${sp} ${u.item}：組別比較`, yLabel: pct ? "佔該組 NISP 百分比" : "NISP", notes, categories: sets.map((x) => x.name),
+    series: R.cols.map((x) => ({ name: x, values: R.overall.map((r) => (pct ? (r.總數 ? r[x] / r.總數 : null) : r[x])) })) }), { types: ["bar", "hbar"], defaults: { stacked: true } })));
+  else {
+    const t = c.hideZero ? R.parts.filter((x) => sets.some((s) => x.v[s.name].n > 0 && okN(x.v[s.name]))) : R.parts;
+    body.append(card("圖表", opts, chartCard("cmp_marks_part_" + u.item, (type) => ({ ...base, type, title: `${sp} ${u.item}${c.cat ? `（${c.cat}）` : ""}：組別比較`, yLabel: pct ? `佔該${what} NISP 百分比` : "NISP", notes: minN > 1 && pct ? [...notes, `只畫出該組至少有 ${minN} 件的${what}。`] : notes, categories: t.map(nameOf),
+      ...(c.by === "el" ? { catGroups: t.map((x) => x.骨骼區域) } : {}), defaultColorBy: "series", series: sets.map((s) => ({ name: s.name, values: t.map((x) => (!pct ? x.v[s.name].n : okN(x.v[s.name]) ? x.v[s.name].pct : null)) })) }), { types: ["bar", "hbar"], defaults: { stacked: false } })),
+    card(null, makeTable([{ k: "名稱", label: what, f: (v, r) => nameOf(r) }, ...sets.flatMap((s, i) => [{ k: "n" + i, label: `${s.name} ${catName}`, num: true, f: (v, r) => String(r.v[s.name].n) }, { k: "t" + i, label: `${s.name} NISP`, num: true, f: (v, r) => String(r.v[s.name].tot) }, { k: "p" + i, label: `${s.name} %`, num: true, f: (v, r) => fmtPct(r.v[s.name].pct) }]), ...rowTestCols(by, (r) => r.名稱)],
+      R.parts, { name: `${S.site}_組別比較_${u.item}_${what}_${sp}`, title: `${sp} ${u.item}（${catName}）：依${what}比較` })));
+  }
+};
+
+// ===== 臼齒測量 =====
+CMP.molars = async (body, sets) => {
+  const sel = speciesSelect("molars", "Sus"), u = ui("molars"), sp = u.sp, c = ui("cmp_molars"); u.tooth ||= "M1"; c.jaw ||= "下顎"; c.x ||= "GL"; c.y ||= "WA";
+  const wait = h("div", { class: "muted" }, "讀取長表…"); body.append(wait);
+  const longs = await longsFor(sp); wait.remove();
+  const items = u.tooth === "unsure" ? Core.ALL_MI : Core.MOLAR_ITEMS[u.tooth], x = items.includes(c.x) ? c.x : items[0], y = items.includes(c.y) ? c.y : items[1];
+  const per = sets.map((g) => molarRows(Core.molars(g.rows, S.cfg, sp, Core.filterLongs(longs, g.rows, S.rows).longs).records, u, items, c.jaw).used);
+  const vals = (i, it, jaw) => per[i].filter((r) => r.上下顎 === jaw).map((r) => r[it]).filter((v) => v !== null && v !== undefined && !isNaN(v));
+  const jaws = ["下顎", "上顎", ""].filter((j) => per.flat().some((r) => r.上下顎 === j)), lines = jaws.flatMap((jaw) => items.map((it) => ({ jaw, it, v: sets.map((_, i) => vals(i, it, jaw)) }))).filter((l) => l.v.some((v) => v.length));
+  const welch = c.test === "welch", head = welch ? "平均" : "中位數";
+  body.append(card(null, h("div", { class: "row" }, sel, segs([["M1", "M1"], ["M2", "M2"], ["M3", "M3"], ["unsure", "齒位不確定"]], u.tooth, (v) => { u.tooth = v; cmpRedo(); }), h("span", { class: "ctl" }, "上下顎 ", pick(["下顎", "上顎", "全部", "不明"].map((v) => [v, v]), c.jaw, (v) => { c.jaw = v; cmpRedo(); }))),
+    testBar(c, [["rank", "Mann–Whitney／Kruskal–Wallis（建議）"], ["welch", "Welch t 檢定／變異數分析"]]), h("div", { class: "muted" }, "逐顆排除與 B 的採用方式沿用「單一資料」的臼齒頁。上下顎一律分開統計與檢定。")));
+  if (!lines.length) { body.append(h("div", { class: "notice" }, "目前的條件下沒有測量值。")); return; }
+  // 每個測量項目一個整體檢定，項目之間校正；三組以上另列兩兩比較
+  if (c.test) {
+    const om = (g) => (welch ? Stats.welch(g) : g.length === 2 ? Stats.mannWhitney(...g) : Stats.kruskal(g));
+    lines.forEach((l) => { const ok = l.v.map((v, i) => i).filter((i) => l.v[i].length >= Stats.MIN_N); l.tests = runTests(sets, () => (ok.length < sets.length ? { skip: `有組別少於 ${Stats.MIN_N} 件` } : om(l.v)), (i, j) => om([l.v[i], l.v[j]])); });
+    const adj = Stats.adjust(lines.map((l) => l.tests[0].r.p ?? null), cmpCfg().adj); lines.forEach((l, i) => (l.tests[0].padj = adj[i]));
+  }
+  const desc = lines.flatMap((l) => sets.map((g, i) => ({ 上下顎: l.jaw || "不明", 項目: l.it, 組別: g.name, ...(Core.describe(l.v[i]) || { n: 0 }), 中位數: Stats.median(l.v[i]) })));
+  body.append(card(null, makeTable([{ k: "上下顎" }, { k: "項目" }, { k: "組別" }, { k: "n", f: "int" }, { k: "平均", f: "num" }, { k: "標準差", f: "num" }, { k: "中位數", f: "num" }, { k: "最小", f: "num" }, { k: "最大", f: "num" }], desc, { name: `${S.site}_組別比較_臼齒_${u.tooth}_${sp}`, title: `${sp} ${u.tooth === "unsure" ? "齒位不確定" : u.tooth}：組別比較（mm，不含排除者）`, maxHeight: "460px" })));
+  if (c.test) {
+    const C = cmpCfg(), flat = lines.flatMap((l) => l.tests.map((t) => ({ ...t, 測量: `${l.jaw || "不明"} ${l.it}`, 各組: l.v.map((v, i) => `${sets[i].name} ${v.length ? fmtNum(welch ? Core.sum(v) / v.length : Stats.median(v)) : "—"}`).join("、") })));
+    body.append(card(null, makeTable([{ k: "測量" }, ...TEST_COLS(true).slice(0, 1), { k: "各組", label: `各組${head}` }, ...TEST_COLS(true).slice(1)], flat, { name: `${S.site}_組別檢定_臼齒_${u.tooth}_${sp}`, title: `統計檢定：各組的牙齒尺寸是否相同（α＝${C.alpha}）`, maxHeight: "460px" }),
+      h("div", { class: "muted", style: { marginTop: "6px" } }, [
+        welch ? "Welch t 檢定（兩組）與 Welch 變異數分析（三組以上）比較平均值，不假設各組變異數相等，但假設數值大致呈常態。" : "Mann–Whitney U（兩組）與 Kruskal–Wallis（三組以上）用等級比較，不假設常態，適合件數少、可能有離群值的測量資料。" + NOTE_R.replace("（較老）", ""),
+        `校正方式：同時檢定多個測量項目時，各項目之間校正${sets.length > 2 ? "；兩兩比較在同一項目內校正" : ""}。GL、WA、WP、B 來自同一顆牙，彼此相關，校正後的結果偏保守。`, `每組至少 ${Stats.MIN_N} 件才檢定。同一個體的左右牙可能重複計入，件數之間不完全獨立。`, NOTE_BASE].map((t) => h("div", {}, t)))));
+  }
+  const setK = (k) => (v) => { c[k] = v; cmpRedo(); }, iopt = items.map((v) => [v, v]);
+  body.append(card("圖表", h("div", { class: "row small" }, "X ", pick(iopt, x, setK("x")), "Y ", pick(iopt, y, setK("y")), h("span", { class: "muted" }, `（直方圖使用 X 項目）${jaws.length > 1 ? "　目前上下顎畫在同一張圖，建議在上方選下顎或上顎。" : ""}`)),
+    chartCard("cmp_molars", (type) => {
+      const hist = type === "hist", has = (r) => r[x] != null && (hist || r[y] != null), drawn = per.map((rs) => rs.filter(has)), l = jaws.length === 1 && c.test ? lines.find((q) => q.it === x) : null;
+      const notes = [nNote(sets, drawn.map((d) => d.length), "件數"), ...(x === "B" || (!hist && y === "B") ? Core.bNotes(drawn.flat()) : []), hist && l ? `${x} ${testLine(l.tests[0])}` : ""].filter((t) => t && t.trim() !== x);
+      const base = { type, sp, title: `${sp} ${c.jaw === "全部" ? "" : c.jaw}${u.tooth === "unsure" ? "齒位不確定" : ` ${u.tooth}`}：組別比較`.replace("  ", " "), xLabel: `${x} (mm)`, yLabel: hist ? "件數" : `${y} (mm)`, notes };
+      return { ...base, series: sets.map((g, i) => (hist ? { name: g.name, values: drawn[i].map((r) => r[x]) } : { name: g.name, points: drawn[i].map((r) => ({ x: r[x], y: r[y], label: r.流水號 })) })) };
+    }, { types: ["scatter", "hist"], defaults: { fillOpacity: 0.6, strokeWidth: 1, legend: "right" } })));
+};
 
 </script>
 </body>

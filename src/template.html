@@ -129,6 +129,14 @@ dialog .f{display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center
 .ctl{display:flex;gap:6px;align-items:center;font-size:13.5px}
 .segs button{border-radius:0;margin-left:-1px}.segs button:first-child{border-radius:7px 0 0 7px}.segs button:last-child{border-radius:0 7px 7px 0}
 .segs button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600;position:relative}
+.cmpgrp{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:6px 8px;margin:8px 0;background:#fbf9f5}
+.cmpgrp.offg{opacity:.55}
+.cmpgrp .ghead{display:flex;gap:6px;align-items:center}
+.cmpgrp .ghead input[type=text]{flex:1;min-width:0}
+.cmpgrp summary{font-size:13px;margin:4px 0}
+.cmpgrp .vals{max-height:180px}
+.modebar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 8px}
+td.sig{font-weight:700;color:var(--accent)}
 .helptext{font-size:13px;line-height:1.7}
 .helptext li{margin:3px 0}
 </style>
@@ -173,6 +181,7 @@ dialog .f{display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center
           <div class="row" style="margin-top:10px">
             <select id="addFilterSel"><option value="">＋ 新增篩選欄位…</option></select>
           </div>
+          <div class="filter" id="cmpBox"></div>
           <div class="filter">
             <button id="saveBtn" style="width:100%">儲存設定到「分析結果」</button>
             <div class="muted" id="saveStatus" style="margin-top:4px"></div>
@@ -220,7 +229,9 @@ dialog .f{display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center
 
 <script>/*XLSX*/</script>
 <script>/*CORE*/</script>
+<script>/*STATS*/</script>
 <script>/*CHARTS*/</script>
 <script>/*UI*/</script>
+<script>/*COMPARE*/</script>
 </body>
 </html>
